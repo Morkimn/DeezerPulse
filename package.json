@@ -1,0 +1,16 @@
+{
+  "name": "better-deezer-addons",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "mod": "node mod/patcher.mjs",
+    "build": "node mod/build.mjs",
+    "install-mod": "node mod/patcher.mjs install",
+    "update": "node mod/patcher.mjs update",
+    "locale": "node ru-locale/locale.mjs",
+    "rpc": "node discord-rpc/start.mjs",
+    "test": "node --test"
+  }
+}

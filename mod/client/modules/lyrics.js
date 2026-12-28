@@ -1,0 +1,830 @@
+  /* ---------- Pure LRCLIB Candidate Scorer ---------- */
+  const LyricsMatcher = {
+    clean(str) {
+      return String(str || "")
+        .toLowerCase()
+        .replace(/\((?:feat|ft|remaster|deluxe|radio|edit|live|version)[^)]*\)/gi, " ")
+        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+    },
+
+    pickBest(candidates, song) {
+      if (!Array.isArray(candidates) || !candidates.length) return null;
+      const wantTitle = this.clean(song.title);
+      const wantArtist = this.clean(song.artist);
+      const wantDur = Number(song.duration) || 0;
+
+      let best = null;
+      let bestScore = -1;
+      for (const c of candidates) {
+        if (!c?.syncedLyrics && !c?.plainLyrics) continue;
+        let score = 0;
+        const t = this.clean(c.trackName);
+        const a = this.clean(c.artistName);
+        if (t && wantTitle) {
+          if (t === wantTitle) score += 100;
+          else if (t.includes(wantTitle) || wantTitle.includes(t)) score += 60;
+        }
+        if (a && wantArtist) {
+          if (a === wantArtist) score += 80;
+          else if (a.includes(wantArtist) || wantArtist.includes(a)) score += 50;
+        }
+        if (wantDur > 0 && Number.isFinite(c.duration)) {
+          const diff = Math.abs(c.duration - wantDur);
+          if (diff <= 2) score += 35;
+          else if (diff <= 5) score += 20;
+          else if (diff > 15) score -= 30;
+        }
+        if (c.syncedLyrics) score += 25;
+        if (score > bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+      return bestScore >= 60 ? best : null;
+    }
+  };
+
+  window.CleanDeezerLyricsMatcher = LyricsMatcher;
+
+  window.CleanDeezer.register({
+    id: "lyrics",
+    title: "Синхронные тексты + «Сейчас играет»",
+    description: "Кнопка в нижней панели плеера, выбор источника (Deezer / LRCLIB), точный/расширенный поиск и сохранение .lrc.",
+    defaultEnabled: true,
+    ownTab: true,
+    settingsSchema: [
+      {
+        key: "lyrics:source",
+        type: "select",
+        label: "Предпочтение источника текста",
+        default: "lrclib-first",
+        options: [
+          { value: "deezer-first", label: "Сначала Deezer, если нет — LRCLIB" },
+          { value: "lrclib-first", label: "Сначала LRCLIB, если нет — Deezer" },
+          { value: "lrclib-only", label: "Только LRCLIB" }
+        ]
+      },
+      {
+        key: "lyrics:searchMode",
+        type: "select",
+        label: "Режим поиска LRCLIB",
+        hint: "Расширенный проверяет несколько вариантов и выбирает лучшее совпадение",
+        default: "extended",
+        options: [
+          { value: "exact", label: "Точный (/api/get)" },
+          { value: "extended", label: "Расширенный (/api/get + /api/search)" }
+        ]
+      }
+    ],
+
+    _open: false,
+    _trackId: "",
+    _rawLrc: "",
+    _currentSong: null,
+    _lines: [],
+    _activeIdx: -1,
+    _timer: null,
+    _btnObserver: null,
+
+    setup(CD) {
+      this._CD = CD;
+      CD.addStyle(
+        "lyrics",
+        `
+        #cd-player-lyrics-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 32px;
+          height: 32px;
+          padding: 0;
+          margin: 0;
+          background: transparent;
+          border: none;
+          border-radius: 50%;
+          color: inherit;
+          opacity: 0.78;
+          cursor: pointer;
+          vertical-align: middle;
+          align-self: center;
+          transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+          flex-shrink: 0;
+        }
+        #cd-player-lyrics-btn:hover {
+          opacity: 1;
+          background: rgba(128, 128, 128, 0.16);
+        }
+        #cd-player-lyrics-btn.active {
+          opacity: 1;
+          color: #a238ff;
+        }
+        #cd-player-lyrics-btn svg {
+          width: 20px;
+          height: 20px;
+          display: block;
+        }
+        html.cd-lyrics-lock,
+        body.cd-lyrics-lock {
+          overflow: hidden !important;
+        }
+        #cd-lyrics-overlay {
+          position: fixed;
+          inset: 0;
+          width: 100vw;
+          height: 100vh;
+          box-sizing: border-box;
+          z-index: 99991;
+          background: #0e0e10;
+          color: #f5f5f7;
+          display: none;
+          grid-template-columns: minmax(300px, 44%) 1fr;
+          align-items: center;
+          gap: 48px;
+          padding: 48px 64px;
+          overflow: hidden;
+          font-family: inherit;
+        }
+        #cd-lyrics-overlay.open { display: grid; }
+        .cd-lyr-bg {
+          position: absolute;
+          inset: -60px;
+          background-size: cover;
+          background-position: center;
+          filter: blur(72px) brightness(0.45) saturate(1.15);
+          transform: scale(1.18);
+          z-index: 0;
+          transition: background-image 400ms ease;
+          pointer-events: none;
+        }
+        .cd-lyr-bg::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          background: radial-gradient(circle at 30% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.52));
+        }
+        .cd-lyr-actions {
+          position: fixed;
+          top: 24px;
+          right: 28px;
+          z-index: 3;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+        .cd-lyr-icon-btn {
+          width: 36px;
+          height: 36px;
+          padding: 0;
+          line-height: 0;
+          border-radius: 50%;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: rgba(255, 255, 255, 0.1);
+          color: #ffffff;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          backdrop-filter: blur(12px);
+          transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .cd-lyr-icon-btn:hover { background: rgba(255, 255, 255, 0.2); }
+        .cd-lyr-icon-btn:active { transform: scale(0.95); }
+        .cd-lyr-offset-group {
+          display: none;
+          align-items: center;
+          gap: 2px;
+          height: 36px;
+          padding: 0 6px;
+          border-radius: 18px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: rgba(255, 255, 255, 0.1);
+          backdrop-filter: blur(12px);
+          color: #ffffff;
+          font-size: 12px;
+          font-variant-numeric: tabular-nums;
+        }
+        .cd-lyr-offset-group.show { display: inline-flex; }
+        .cd-lyr-offset-btn {
+          width: 24px;
+          height: 24px;
+          padding: 0;
+          border: none;
+          border-radius: 50%;
+          background: transparent;
+          color: #ffffff;
+          font-size: 15px;
+          line-height: 1;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .cd-lyr-offset-btn:hover { background: rgba(255, 255, 255, 0.18); }
+        .cd-lyr-offset-val {
+          min-width: 44px;
+          text-align: center;
+          cursor: pointer;
+          opacity: 0.9;
+          user-select: none;
+        }
+
+        .cd-lyr-left {
+          position: relative;
+          z-index: 2;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 18px;
+          width: 100%;
+        }
+        .cd-lyr-cover-box {
+          position: relative;
+          width: min(380px, 34vw);
+          aspect-ratio: 1;
+          border-radius: 12px;
+          overflow: hidden;
+          box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
+          background: #1b1b1e;
+        }
+        .cd-lyr-cover {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .cd-lyr-controls {
+          position: absolute;
+          inset: 0;
+          background: rgba(0, 0, 0, 0.46);
+          backdrop-filter: blur(4px);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 20px;
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .cd-lyr-cover-box:hover .cd-lyr-controls {
+          opacity: 1;
+          pointer-events: auto;
+        }
+        .cd-lyr-ctrl-btn {
+          width: 44px;
+          height: 44px;
+          padding: 0;
+          line-height: 0;
+          border-radius: 50%;
+          border: none;
+          background: rgba(255, 255, 255, 0.14);
+          color: #ffffff;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .cd-lyr-ctrl-btn.primary {
+          width: 56px;
+          height: 56px;
+          background: #ffffff;
+          color: #141415;
+        }
+        .cd-lyr-ctrl-btn:hover { background: rgba(255, 255, 255, 0.26); }
+        .cd-lyr-ctrl-btn.primary:hover { background: #f0f0f2; }
+        .cd-lyr-ctrl-btn:active { transform: scale(0.95); }
+
+        .cd-lyr-info {
+          width: min(380px, 34vw);
+          text-align: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 4px;
+        }
+        .cd-lyr-track {
+          font-size: 16px;
+          font-weight: 600;
+          line-height: 1.3;
+          color: #ffffff;
+          max-width: 100%;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .cd-lyr-artist {
+          font-size: 14px;
+          font-weight: 400;
+          color: rgba(255, 255, 255, 0.68);
+          max-width: 100%;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .cd-lyr-meta {
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.42);
+          margin-top: 2px;
+        }
+        .cd-lyr-progress {
+          width: min(380px, 34vw);
+          height: 14px;
+          display: flex;
+          align-items: center;
+          cursor: pointer;
+        }
+        .cd-lyr-progress-track {
+          width: 100%;
+          height: 3px;
+          border-radius: 2px;
+          background: rgba(255, 255, 255, 0.2);
+          overflow: hidden;
+          transition: height 150ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .cd-lyr-progress:hover .cd-lyr-progress-track { height: 5px; }
+        .cd-lyr-progress-fill {
+          height: 100%;
+          width: 0%;
+          background: #ffffff;
+          border-radius: 2px;
+          transition: width 220ms linear;
+        }
+
+        .cd-lyr-right {
+          position: relative;
+          z-index: 2;
+          height: 78vh;
+          overflow-y: auto;
+          scrollbar-width: none;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 24px;
+          padding: 34vh 24px;
+          scroll-behavior: smooth;
+          -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
+        }
+        .cd-lyr-right::-webkit-scrollbar { display: none; }
+        .cd-lyr-line {
+          max-width: 620px;
+          text-align: center;
+          font-size: clamp(22px, 2.4vw, 32px);
+          line-height: 1.32;
+          font-weight: 700;
+          color: #ffffff;
+          opacity: 0.24;
+          filter: blur(1.2px);
+          cursor: pointer;
+          transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .cd-lyr-line.near {
+          opacity: 0.48;
+          filter: blur(0.4px);
+        }
+        .cd-lyr-line:hover {
+          opacity: 0.85;
+          filter: none;
+        }
+        .cd-lyr-line.active {
+          opacity: 1;
+          filter: none;
+          transform: scale(1.03);
+        }
+        .cd-lyr-line.plain {
+          opacity: 0.88;
+          filter: none;
+          cursor: default;
+          font-weight: 500;
+          font-size: clamp(18px, 1.8vw, 24px);
+        }
+        @media (max-width: 860px) {
+          #cd-lyrics-overlay { grid-template-columns: 1fr; padding: 32px 24px; gap: 24px; }
+          .cd-lyr-cover-box, .cd-lyr-info, .cd-lyr-progress { width: min(260px, 64vw); }
+          .cd-lyr-right { height: 42vh; padding: 14vh 12px; }
+        }
+        `
+      );
+
+      CD.registerTab("lyrics", {
+        title: "Тексты песен",
+        group: "Общие",
+        order: 30,
+        render: (el) => {
+          el.innerHTML = "";
+          const card = document.createElement("div");
+          card.className = "cd-card";
+          card.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Поиск и отображение текстов</div><div class="cd-muted">Кнопка текстов расположена в нижней панели плеера слева от очереди (<kbd class="cd-kbd">Alt+L</kbd>)</div>`;
+          CD.renderSettingsSchema(card, this.settingsSchema);
+          el.appendChild(card);
+        }
+      });
+
+      const overlay = document.createElement("div");
+      overlay.id = "cd-lyrics-overlay";
+      overlay.innerHTML = `
+        <div class="cd-lyr-bg" id="cd-lyr-bg"></div>
+        <div class="cd-lyr-actions">
+          <div class="cd-lyr-offset-group" id="cd-lyr-offset-group" title="Сдвиг тайминга текста (клик по числу — сброс)">
+            <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-off-minus" title="Текст раньше (−0.5с)">−</button>
+            <span class="cd-lyr-offset-val" id="cd-lyr-off-val">0.0с</span>
+            <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-off-plus" title="Текст позже (+0.5с)">+</button>
+          </div>
+          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-save" title="Сохранить .lrc" style="display:none">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
+              <path d="M12 3v12"></path>
+              <path d="M7 10l5 5 5-5"></path>
+              <path d="M5 21h14"></path>
+            </svg>
+          </button>
+          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-close" title="Свернуть (Esc)" aria-label="Свернуть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+        </div>
+        <div class="cd-lyr-left">
+          <div class="cd-lyr-cover-box">
+            <img class="cd-lyr-cover" id="cd-lyr-cover" alt="">
+            <div class="cd-lyr-controls">
+              <button type="button" class="cd-lyr-ctrl-btn" id="cd-lyr-prev" title="Предыдущий трек">
+                <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+              </button>
+              <button type="button" class="cd-lyr-ctrl-btn primary" id="cd-lyr-playpause" title="Пауза / Воспроизведение">
+                <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22" id="cd-lyr-pp-icon"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+              </button>
+              <button type="button" class="cd-lyr-ctrl-btn" id="cd-lyr-next" title="Следующий трек">
+                <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="cd-lyr-info">
+            <div class="cd-lyr-track" id="cd-lyr-track">—</div>
+            <div class="cd-lyr-artist" id="cd-lyr-artist"></div>
+          </div>
+          <div class="cd-lyr-progress" id="cd-lyr-progress" title="Перемотать">
+            <div class="cd-lyr-progress-track">
+              <div class="cd-lyr-progress-fill" id="cd-lyr-progress-fill"></div>
+            </div>
+          </div>
+        </div>
+        <div class="cd-lyr-right" id="cd-lyr-body"></div>
+      `;
+      overlay.querySelector("#cd-lyr-close").addEventListener("click", () => this.toggle(false));
+      overlay.querySelector("#cd-lyr-save").addEventListener("click", () => this._saveLrc());
+      overlay.querySelector("#cd-lyr-off-minus").addEventListener("click", () => this._adjustOffset(-0.5));
+      overlay.querySelector("#cd-lyr-off-plus").addEventListener("click", () => this._adjustOffset(0.5));
+      overlay.querySelector("#cd-lyr-off-val").addEventListener("click", () => this._setOffset(0));
+      overlay.querySelector("#cd-lyr-prev").addEventListener("click", () => CD.dz.prev());
+      overlay.querySelector("#cd-lyr-next").addEventListener("click", () => CD.dz.next());
+      overlay.querySelector("#cd-lyr-playpause").addEventListener("click", () => CD.dz.togglePlay());
+
+      const prog = overlay.querySelector("#cd-lyr-progress");
+      const seekAt = (clientX) => {
+        const st = CD.dz.state();
+        if (!st?.duration) return;
+        const rect = prog.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+        const fillEl = overlay.querySelector("#cd-lyr-progress-fill");
+        if (fillEl) fillEl.style.width = `${(frac * 100).toFixed(1)}%`;
+        CD.dz.seek(frac * st.duration);
+      };
+      let dragging = false;
+      prog.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        prog.setPointerCapture?.(e.pointerId);
+        seekAt(e.clientX);
+      });
+      prog.addEventListener("pointermove", (e) => {
+        if (dragging) seekAt(e.clientX);
+      });
+      prog.addEventListener("pointerup", () => { dragging = false; });
+      prog.addEventListener("pointercancel", () => { dragging = false; });
+      document.body.appendChild(overlay);
+      this._overlay = overlay;
+
+      this._injectPlayerButton();
+      this._btnObserver = new MutationObserver(() => this._injectPlayerButton());
+      this._btnObserver.observe(document.body, { childList: true, subtree: true });
+
+      this._offToggle = CD.on("lyrics:toggle", () => this.toggle());
+      this._onKey = (e) => {
+        if (e.key === "Escape" && this._open && !CD._panelOpen) {
+          this.toggle(false);
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyL") {
+          e.preventDefault();
+          this.toggle();
+        }
+      };
+      document.addEventListener("keydown", this._onKey);
+      this._timer = setInterval(() => this._tick(), 300);
+    },
+
+    teardown(CD) {
+      clearInterval(this._timer);
+      this._btnObserver?.disconnect();
+      document.getElementById("cd-player-lyrics-btn")?.remove();
+      this._offToggle?.();
+      if (this._onKey) document.removeEventListener("keydown", this._onKey);
+      document.documentElement.classList.remove("cd-lyrics-lock");
+      document.body.classList.remove("cd-lyrics-lock");
+      CD._lyricsOpen = false;
+      CD.syncTheme?.();
+      this._overlay?.remove();
+      CD.removeStyle("lyrics");
+      CD.tabs.delete("lyrics");
+    },
+
+    _injectPlayerButton() {
+      if (document.getElementById("cd-player-lyrics-btn")) return;
+      const queueBtn =
+        document.querySelector('[data-testid="queue_list_button"]') ||
+        document.querySelector('#page_player [aria-label*="Очеред"], #page_player [aria-label*="Queue"]');
+      const volBtn =
+        document.querySelector('[data-testid="volume_button"]') ||
+        document.querySelector('#page_player [aria-label*="Громк"], #page_player [aria-label*="Volume"]');
+
+      const anchor = queueBtn || volBtn;
+      if (!anchor) return;
+
+      // Find lowest common ancestor of queueBtn and volBtn — the exact right-controls flex group
+      let container = anchor.parentElement;
+      let refChild = anchor;
+      if (queueBtn && volBtn) {
+        let p = queueBtn.parentElement;
+        while (p && !p.contains(volBtn)) {
+          p = p.parentElement;
+        }
+        if (p) {
+          container = p;
+          let c = queueBtn;
+          while (c && c.parentElement !== container) {
+            c = c.parentElement;
+          }
+          if (c) refChild = c;
+        }
+      }
+      if (!container) return;
+
+      const btn = document.createElement("button");
+      btn.id = "cd-player-lyrics-btn";
+      btn.type = "button";
+      btn.title = "Текст песни (Alt+L)";
+      btn.setAttribute("aria-label", "Текст песни");
+      btn.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 6h9"></path>
+          <path d="M8.5 6v12"></path>
+          <path d="M13 10.5h7"></path>
+          <path d="M13 14.5h7"></path>
+          <path d="M11.5 18.5h8.5"></path>
+        </svg>
+      `;
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggle();
+      });
+
+      if (container.tagName === "UL" || container.tagName === "OL") {
+        const li = document.createElement("li");
+        li.style.cssText = "display:inline-flex;align-items:center;list-style:none;";
+        li.appendChild(btn);
+        container.insertBefore(li, refChild);
+      } else {
+        container.insertBefore(btn, refChild);
+      }
+    },
+
+    toggle(force) {
+      this._open = typeof force === "boolean" ? force : !this._open;
+      this._CD._lyricsOpen = this._open;
+      document.documentElement.classList.toggle("cd-lyrics-lock", this._open);
+      document.body.classList.toggle("cd-lyrics-lock", this._open);
+      this._overlay?.classList.toggle("open", this._open);
+      document.getElementById("cd-player-lyrics-btn")?.classList.toggle("active", this._open);
+      this._CD.syncTheme?.();
+      if (this._open) this._tick(true);
+    },
+
+    _getOffset(trackId = this._trackId) {
+      if (!trackId) return 0;
+      const map = this._CD?.getSetting("lyrics:offsets", {}) || {};
+      const v = Number(map[String(trackId)]);
+      return Number.isFinite(v) ? v : 0;
+    },
+
+    _setOffset(val) {
+      if (!this._trackId) return;
+      const clamped = Math.max(-10, Math.min(10, Math.round(val * 10) / 10));
+      const map = { ...(this._CD.getSetting("lyrics:offsets", {}) || {}) };
+      if (clamped === 0) delete map[String(this._trackId)];
+      else map[String(this._trackId)] = clamped;
+      const keys = Object.keys(map);
+      if (keys.length > 500) delete map[keys[0]];
+      this._CD.setSetting("lyrics:offsets", map);
+      this._updateOffsetUi();
+      this._activeIdx = -1;
+      this._tick();
+    },
+
+    _adjustOffset(delta) {
+      this._setOffset(this._getOffset() + delta);
+    },
+
+    _updateOffsetUi() {
+      const grp = this._overlay?.querySelector("#cd-lyr-offset-group");
+      const valEl = this._overlay?.querySelector("#cd-lyr-off-val");
+      if (!grp || !valEl) return;
+      grp.classList.toggle("show", this._lines.length > 0);
+      const off = this._getOffset();
+      valEl.textContent = `${off > 0 ? "+" : ""}${off.toFixed(1)}с`;
+    },
+
+    async _saveLrc() {
+      if (!this._rawLrc || !this._currentSong) return;
+      const filename = `${this._currentSong.artist} - ${this._currentSong.title}.lrc`;
+      const res = await this._CD.bridge("/save-lrc", {
+        method: "POST",
+        body: { filename, content: this._rawLrc }
+      });
+      if (res?.saved) {
+        this._CD.toast("Текст сохранён: " + res.path);
+      } else if (res === null) {
+        // Fallback browser download
+        const blob = new Blob([this._rawLrc], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    },
+
+    _parseLrc(lrc) {
+      const out = [];
+      for (const raw of String(lrc || "").split(/\r?\n/)) {
+        const matches = [...raw.matchAll(/\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
+        if (!matches.length) continue;
+        const text = raw.replace(/\[[^\]]+\]/g, "").trim();
+        if (!text) continue;
+        for (const m of matches) {
+          const min = Number(m[1]);
+          const sec = Number(m[2]);
+          const frac = m[3] ? Number(m[3].padEnd(3, "0")) / 1000 : 0;
+          out.push({ time: min * 60 + sec + frac, text });
+        }
+      }
+      return out.sort((a, b) => a.time - b.time);
+    },
+
+    async _fetchLrclib(song, mode) {
+      const params = new URLSearchParams({
+        track_name: song.title,
+        artist_name: song.artist
+      });
+      if (song.album) params.set("album_name", song.album);
+      if (song.duration) params.set("duration", String(Math.round(song.duration)));
+
+      const exact = await this._CD.net.json(`https://lrclib.net/api/get?${params.toString()}`, {
+        ttl: 24 * 60 * 60 * 1000
+      }).catch(() => null);
+
+      if (exact?.syncedLyrics || (mode === "exact" && exact?.plainLyrics)) {
+        return { ...exact, label: "LRCLIB (точный)" };
+      }
+      if (mode !== "extended") return exact ? { ...exact, label: "LRCLIB (точный)" } : null;
+
+      const q = `${LyricsMatcher.clean(song.artist)} ${LyricsMatcher.clean(song.title)}`.trim();
+      if (!q) return exact ? { ...exact, label: "LRCLIB" } : null;
+      const list = await this._CD.net.json(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
+        ttl: 24 * 60 * 60 * 1000
+      }).catch(() => null);
+      const best = LyricsMatcher.pickBest(list, song);
+      if (best) return { ...best, label: "LRCLIB (расширенный)" };
+      return exact ? { ...exact, label: "LRCLIB" } : null;
+    },
+
+    _tryDeezerDomLyrics() {
+      const nodes = [...document.querySelectorAll('[data-testid="lyrics_line"], [class*="lyrics"] p')];
+      const text = nodes.map((n) => n.textContent.trim()).filter(Boolean).join("\n");
+      return text.length > 30 ? { plainLyrics: text, label: "Deezer" } : null;
+    },
+
+    async _loadTrack(song) {
+      this._trackId = song.id;
+      this._currentSong = song;
+      this._rawLrc = "";
+      this._lines = [];
+      this._activeIdx = -1;
+
+      const bgEl = this._overlay.querySelector("#cd-lyr-bg");
+      const coverEl = this._overlay.querySelector("#cd-lyr-cover");
+      const titleEl = this._overlay.querySelector("#cd-lyr-track");
+      const artistEl = this._overlay.querySelector("#cd-lyr-artist");
+      const bodyEl = this._overlay.querySelector("#cd-lyr-body");
+      const saveBtn = this._overlay.querySelector("#cd-lyr-save");
+
+      const coverUrl = this._CD.dz.coverUrl(song.cover, 500);
+      coverEl.src = coverUrl;
+      coverEl.style.visibility = coverUrl ? "visible" : "hidden";
+      if (bgEl) bgEl.style.backgroundImage = coverUrl ? `url("${coverUrl}")` : "none";
+      titleEl.textContent = song.title || "Без названия";
+      artistEl.textContent = song.artist || "";
+      saveBtn.style.display = "none";
+      bodyEl.innerHTML = `<div class="cd-muted">Поиск текста...</div>`;
+
+      const pref = this._CD.getSetting("lyrics:source", "lrclib-first");
+      const mode = this._CD.getSetting("lyrics:searchMode", "extended");
+
+      let data = null;
+      if (pref === "deezer-first") {
+        data = this._tryDeezerDomLyrics() || (await this._fetchLrclib(song, mode));
+      } else if (pref === "lrclib-only") {
+        data = await this._fetchLrclib(song, mode);
+      } else {
+        data = (await this._fetchLrclib(song, mode)) || this._tryDeezerDomLyrics();
+      }
+
+      if (this._trackId !== song.id) return;
+
+      if (data?.syncedLyrics) {
+        this._rawLrc = data.syncedLyrics;
+        saveBtn.style.display = "inline-flex";
+        this._lines = this._parseLrc(data.syncedLyrics);
+        this._updateOffsetUi();
+        bodyEl.innerHTML = "";
+        this._lines.forEach((line, idx) => {
+          const div = document.createElement("div");
+          div.className = "cd-lyr-line";
+          div.dataset.idx = String(idx);
+          div.textContent = line.text;
+          div.addEventListener("click", () => this._CD.dz.seek(Math.max(0, line.time - this._getOffset())));
+          bodyEl.appendChild(div);
+        });
+      } else if (data?.plainLyrics) {
+        this._rawLrc = data.plainLyrics;
+        saveBtn.style.display = "inline-flex";
+        this._updateOffsetUi();
+        bodyEl.innerHTML = "";
+        for (const row of data.plainLyrics.split(/\r?\n/)) {
+          const div = document.createElement("div");
+          div.className = "cd-lyr-line plain";
+          div.textContent = row || "\u00A0";
+          bodyEl.appendChild(div);
+        }
+      } else {
+        this._updateOffsetUi();
+        bodyEl.innerHTML = `<div class="cd-muted">Текст для этого трека не найден.</div>`;
+      }
+    },
+
+    _tick(force = false) {
+      const pipWin = this._CD.modules.get("miniplayer")?._pipWin;
+      const pipOpen = Boolean(pipWin && !pipWin.closed);
+      if (!this._open && !pipOpen) return;
+      const st = this._CD.dz.state();
+      if (!st?.song?.id) return;
+      if (st.song.id !== this._trackId || (force && !this._lines.length && !this._rawLrc)) {
+        this._loadTrack(st.song);
+        return;
+      }
+      if (!this._open) return;
+
+      // Update progress bar and play/pause icon
+      const fillEl = this._overlay.querySelector("#cd-lyr-progress-fill");
+      if (fillEl) {
+        const pct = st.duration > 0 ? Math.max(0, Math.min(100, (st.position / st.duration) * 100)) : 0;
+        fillEl.style.width = `${pct.toFixed(1)}%`;
+      }
+      const ppIcon = this._overlay.querySelector("#cd-lyr-pp-icon");
+      if (ppIcon) {
+        ppIcon.innerHTML = st.playing
+          ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
+          : '<path d="M8 5v14l11-7z"/>';
+      }
+
+      if (!this._lines.length) return;
+      const effPos = st.position + this._getOffset() + 0.25;
+      let idx = -1;
+      for (let i = 0; i < this._lines.length; i++) {
+        if (effPos >= this._lines[i].time) idx = i;
+        else break;
+      }
+      if (idx !== this._activeIdx) {
+        this._activeIdx = idx;
+        const nodes = this._overlay.querySelectorAll(".cd-lyr-line");
+        nodes.forEach((n, i) => {
+          n.classList.toggle("active", i === idx);
+          n.classList.toggle("near", idx >= 0 && Math.abs(i - idx) === 1);
+        });
+        if (idx >= 0 && nodes[idx]) {
+          nodes[idx].scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      }
+    }
+  });

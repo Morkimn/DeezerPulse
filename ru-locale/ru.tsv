@@ -1,0 +1,516 @@
+_name	Русский
+Language	Язык
+Better Deezer language	Язык Better Deezer
+Auto (Deezer's language)	Автоматически (язык Deezer)
+Deezer's own texts stay in your account's language.	Тексты Deezer отображаются на языке вашего аккаунта.
+Auto	Авто
+Social	Социальные функции
+Headers tinted by the cover	Цвет заголовков из обложки
+Restyled cards, rows and titles	Обновлённый вид карточек, строк и заголовков
+Highlight the playing track	Подсвечивать текущий трек
+Smooth transitions	Плавные переходы
+Fade on every page and cover change, cards that lift on hover. Turned off automatically when your system asks for reduced motion.	Плавная смена страниц и обложек, приподнимающиеся карточки при наведении. Отключается, если в системе уменьшено движение.
+Hide promotional banners	Скрывать рекламные баннеры
+Hides “Go Premium” and “Sign up” banners, ad slots and sponsored playlists. Visual only: nothing is blocked on the network.	Скрывает кнопки «Оформить Premium» и «Зарегистрироваться», рекламные блоки и спонсируемые плейлисты. Сетевые запросы проходят как обычно.
+Sleep timer	Таймер сна
+Pauses the music after a while or at the end of the track, fading the volume over the last minute. Set it here or click the badge in the player bar.	Ставит музыку на паузу по таймеру или в конце трека, постепенно уменьшая громкость в последнюю минуту. Настраивается здесь или по нажатию на значок в плеере.
+End of track	В конце трека
+Click: cancel	Нажмите, чтобы отменить
+Accent color from the cover	Акцентный цвет из обложки
+Buttons and the seek bar take the main color of the playing cover, adjusted to stay readable. Overrides the theme's accent while on.	Кнопки и шкала воспроизведения используют цвет обложки текущего трека. Оттенок подбирается для контраста и временно заменяет акцент темы.
+Compact mode	Компактный режим
+Tighter track rows and cards to fit more on screen.	Уменьшает строки и карточки, чтобы на экране помещалось больше треков.
+Extras to turn on as you like. Each module applies at once, without reloading.	Включайте нужные функции. Каждый модуль применяется сразу, без перезагрузки.
+Cancel ({time})	Отменить ({time})
+“Now playing” view + synced lyrics	Экран «Сейчас играет» и синхронный текст
+Big cover and lyrics that scroll with the music. F key or the button in the player bar. Lyrics: LRCLIB (title and artist sent to lrclib.net).	Крупная обложка и текст, который прокручивается в такт. Открывается клавишей F или кнопкой в плеере. Для поиска текста LRCLIB получает название трека и имя исполнителя.
+Now playing	Сейчас играет
+Lyrics and big cover · F key	Текст и крупная обложка · клавиша F
+Play / pause	Воспроизвести / приостановить
+Close (Esc)	Закрыть (Esc)
+Previous	Назад
+Next	Далее
+Nothing playing	Ничего не играет
+Play	Воспроизвести
+Looking for lyrics…	Ищем текст песни…
+Lyrics: Deezer, word by word	Текст: Deezer, по словам
+Lyrics: Deezer	Текст: Deezer
+Lyrics: LRCLIB	Текст: LRCLIB
+No lyrics found for this track.	Текст для этого трека не найден.
+Lyrics unavailable (cannot reach lrclib.net).	Текст недоступен: нет соединения с lrclib.net.
+Position	Позиция воспроизведения
+Pause	Пауза
+Restyled modals, menus and notifications	Обновлённый вид диалогов, меню и уведомлений
+Theme	Тема
+Light	Светлая
+Dark	Тёмная
+Better Deezer settings	Настройки Better Deezer
+Filter	Фильтр
+All	Все
+Releases	Релизы
+Clear all	Очистить всё
+ navigate	 навигация
+Enter	Enter
+ open	 открыть
+Esc	Esc
+ close	 закрыть
+ search	 поиск
+Reworked album / artist pages	Обновлённые страницы альбомов и исполнителей
+Hide explicit tracks	Скрывать треки с ненормативной лексикой
+Home: greeting and hideable sections	Приветствие и скрываемые разделы главной
+Good night	Доброй ночи
+Good morning	Доброе утро
+Good afternoon	Добрый день
+Good evening	Добрый вечер
+Wheel on cover (±5 s), double-click title (album)	Колесо над обложкой (±5 с), двойной щелчок по названию (альбом)
+Better Deezer player bar	Панель плеера Better Deezer
+“Don't recommend” list	Список «Не рекомендовать»
+Appearance	Внешний вид
+Sidebar	Боковая панель
+Playback & volume	Воспроизведение и громкость
+Home	Главная
+Recommendations	Рекомендации
+Shortcuts	Горячие клавиши
+About	О моде
+Close	Закрыть
+Reload the page to apply.	Перезагрузите страницу, чтобы применить изменения.
+Reload	Перезагрузить
+Startup badge	Значок при запуске
+“Better Deezer x.y.z” for 3 s.	«Better Deezer x.y.z» на 3 секунды.
+Tooltips	Подсказки
+By default only Previous / Next keep their track preview.	По умолчанию предпросмотр треков остаётся только у кнопок «Назад» и «Далее».
+The bubbles Deezer shows when hovering its buttons.	Подсказки Deezer при наведении на кнопки.
+The track card when hovering Previous / Next.	Карточка трека при наведении на кнопку «Назад» или «Далее».
+The left bar's entries, read from Deezer: if an update adds or renames one, it shows up here. Drag the handle (or Alt + arrows) to reorder. Your playlists and pinned items stay below.	В этом списке видны и новые пункты боковой панели Deezer. Чтобы изменить порядок, перетаскивайте пункты или используйте Alt и стрелки. Плейлисты и закреплённые элементы остаются внизу.
+Deezer's sidebar isn't loaded yet.	Боковая панель Deezer ещё загружается.
+Show {name}	Показать {name}
+Drag to reorder (or Alt + arrows)	Перетащите для сортировки (или используйте Alt и стрелки)
+Group {n}	Группа {n}
+Reset to default	Вернуть настройки по умолчанию
+Player bar	Панель плеера
+Lyrics (Now playing view)	Текст песни на экране «Сейчас играет»
+Deezer: synced word by word when Deezer has them, through your Deezer session. LRCLIB takes over otherwise (line by line).	Deezer синхронизирует текст по словам, если он доступен в вашей сессии. В остальных случаях LRCLIB синхронизирует текст по строкам.
+Deezer, then LRCLIB	Deezer, затем LRCLIB
+LRCLIB only	Только LRCLIB
+Wheel step	Шаг колеса мыши
+Shift + wheel: 1%.	Shift и колесо: 1%.
+Open Deezer's home page to list its sections.	Откройте главную страницу Deezer, чтобы увидеть её разделы.
+Home sections	Разделы главной
+Hide the carousels you don't use. “Recently played” stays on top.	Скрывайте ненужные подборки. «Недавно прослушанное» остаётся наверху.
+Show all again	Снова показать все
+Artist, genre or mood…	Исполнитель, жанр или настроение…
+Add to the list	Добавить в список
+Home order	Порядок разделов главной
+Reorders the home carousels by their title. The recommendations themselves are still Deezer's.	Меняет порядок подборок по их названиям. Сами рекомендации по-прежнему формирует Deezer.
+Priority	Приоритет
+Familiar: your mixes and favorites first. Discovery: new releases and trends first.	«Знакомое» поднимает ваши миксы и избранное. «Открытия» поднимают новинки и популярное.
+Familiar	Знакомое
+Discovery	Открытия
+By time of day	По времени суток
+Calm in the morning, focus by day, upbeat at night, relaxing late.	Спокойная музыка утром, музыка для концентрации днём, бодрая вечером и расслабляющая поздно ночью.
+Don't recommend	Не рекомендовать
+Matching cards and tracks are hidden everywhere, on this device only.	Подходящие под фильтр карточки и треки скрываются на этом устройстве.
+Add	Добавить
+Remove {name}	Убрать {name}
+Search	Поиск
+Now playing view and lyrics	Экран «Сейчас играет» и текст песни
+Queue	Очередь
+Wheel	Колесо мыши
+On volume: ±5% · on the cover: ±5 s	Над громкостью: ±5% · над обложкой: ±5 с
+Shift	Shift
+Volume ±1%	Громкость ±1%
+Click	Щелчок
+On volume: mute	По громкости: выключить звук
+Deezer (built in)	Встроенные команды Deezer
+Space	Пробел
+Seek back / forward	Перемотка назад / вперёд
+Previous track	Предыдущий трек
+Next track	Следующий трек
+Mute	Выключить звук
+Like	В избранное
+Replay track	Повторить трек
+Jump to position	Перейти к позиции
+All Deezer shortcuts	Все сочетания клавиш Deezer
+Deezer elements found	Распознанные элементы Deezer
+Not found: {list}	Не найдены: {list}
+Everything is in place.	Все элементы на месте.
+Source code	Исходный код
+Help and troubleshooting	Справка и устранение неполадок
+Reset every Better Deezer setting? Installed themes and your lists will be removed from this device.	Сбросить все настройки Better Deezer? Установленные темы и списки будут удалены с этого устройства.
+Reset	Сбросить
+Turn Better Deezer off	Отключить Better Deezer
+To turn it back on: Ctrl , then OK.	Чтобы включить снова, нажмите Ctrl + запятую, затем OK.
+Interface	Интерфейс
+Source	Источник
+Volume	Громкость
+Windows app	приложение Windows
+browser extension	расширение браузера
+Background	Фон
+Surface 1 (rail, player)	Поверхность 1 (панель, плеер)
+Surface 2 (fields, hovers)	Поверхность 2 (поля, наведение)
+Surface 3 (active)	Поверхность 3 (активные элементы)
+Borders	Границы
+Strong borders	Контрастные границы
+Text	Текст
+Secondary text	Второстепенный текст
+Muted text	Приглушённый текст
+Accent text	Акцентный текст
+On accent	Текст на акцентном фоне
+Dark only	Только тёмная
+Light only	Только светлая
+Active	Активна
+Theme rejected: {errors}	Тема не прошла проверку: {errors}
+Apply	Применить
+Customize	Настроить
+Export	Экспортировать
+Delete	Удалить
+Delete the theme “{name}”?	Удалить тему «{name}»?
+Loading the Marketplace…	Загружаем Marketplace…
+{n} community themes, up to date.	Тем сообщества: {n}. Каталог актуален.
+Offline: community themes shipped with this version.	Офлайн: показаны темы сообщества из этой версии.
+Install	Установить
+Update	Обновить
+“{name}” installed and applied.	Тема «{name}» установлена и применена.
+Installed	Установлена
+Theme link	Ссылка на тему
+Unreadable file: {error}	Не удалось прочитать файл: {error}
+Light, dark or automatic	Светлый, тёмный или автоматический режим
+The active theme only exists in dark mode.	У текущей темы есть только тёмная палитра.
+The active theme only exists in light mode.	У текущей темы есть только светлая палитра.
+Auto follows your system setting.	Автоматический режим следует настройкам системы.
+Your themes	Ваши темы
+Create a theme	Создать тему
+Install a theme	Установить тему
+A theme is a .json file (colors and CSS, never code). Paste a direct link to the file or pick it on your computer.	Тема хранит цвета и CSS в файле JSON. Вставьте прямую ссылку на файл или выберите его на компьютере.
+Downloading…	Скачивание…
+Choose a file…	Выбрать файл…
+My theme	Моя тема
+{name} custom	{name} (своя версия)
+Readability: {list}	Читаемость: {list}
+Contrast OK.	Контраст достаточный.
+Cannot save: {errors}	Не удалось сохранить: {errors}
+Edit theme	Редактировать тему
+New theme	Новая тема
+The preview is applied live to Deezer. Nothing is saved until “Save”.	Предпросмотр применяется сразу. Чтобы сохранить изменения, нажмите «Сохранить».
+Name	Название
+Author	Автор
+Colors	Цвета
+Dark palette	Тёмная палитра
+Light palette	Светлая палитра
+Advanced CSS (optional)	Дополнительный CSS (необязательно)
+No url() or @import: a theme cannot load anything. See docs/themes.md.	url() и @import недоступны. Подробности в docs/themes.md.
+Save and apply	Сохранить и применить
+Export .json	Экспортировать JSON
+Cancel	Отмена
+Themes	Темы
+Mode	Режим
+Marketplace	Marketplace
+Description	Описание
+Better Deezer tooltips on the player bar	Подсказки Better Deezer в плеере
+Click: adjust · Wheel: ±5% · Alt+click: mute	Щелчок: настроить · колесо: ±5% · Alt + щелчок: отключить звук
+Lyrics	Текст песни
+Audio settings	Настройки звука
+Tips in these tooltips	Советы в подсказках
+Deezer's tooltips	Подсказки Deezer
+Previous / next track preview	Предпросмотр предыдущего и следующего треков
+Centered search + Home button	Поиск по центру и кнопка «Главная»
+Unfolding volume + mouse wheel	Раскрывающаяся шкала громкости и управление колесом
+You're all set, enjoy!	Всё готово. Приятного прослушивания!
+Settings, themes and modules	Настройки, темы и модули
+Synced lyrics and big cover	Синхронный текст и крупная обложка
+Over the volume or the player's cover	Над громкостью или обложкой в плеере
+Later	Позже
+Pick a theme	Выбрать тему
+Turn Better Deezer back on?	Снова включить Better Deezer?
+Typeface	Шрифт
+Default	По умолчанию
+Titles and text, for Better Deezer and Deezer. The default typeface lets a theme pick its own.	Шрифты заголовков и текста в Better Deezer и Deezer. При выборе «По умолчанию» шрифты задаёт тема.
+The default: warm graphite, one violet accent. Light and dark.	Тёплый графит с фиолетовым акцентом. Светлая и тёмная палитры.
+Embers: warm browns and a glowing orange.	Тёплые коричневые тона и яркий оранжевый.
+Black and white, maximum contrast.	Чёрный и белый с максимальным контрастом.
+Moss greens, calm and natural.	Приглушённые оттенки мшистой зелени.
+Deep navy with an electric blue accent.	Глубокий синий с ярко-голубым акцентом.
+Soft plum and a candy pink accent.	Мягкий сливовый с розовым акцентом.
+in the morning	по утрам
+during the day	днём
+in the evening	по вечерам
+at night	по ночам
+{a} and {b}	{a} и {b}
+Deezer and ListenBrainz	Deezer и ListenBrainz
+Close to {names}	Похоже на {names}
+, which you often play {when}	, вы часто слушаете это {when}
+, which you play often	, вы часто это слушаете
+From {name}'s radio	Из радио исполнителя {name}
+A favorite you haven't played in {n} months	Трек из избранного, который вы не слушали несколько месяцев ({n})
+You used to play it, not for {n} months	Вы давно не слушали этот трек (месяцев: {n})
+New release: {album}	Новый релиз: {album}
+One of your favorites	Из вашего избранного
+You played it to the end {n} times	Прослушиваний до конца: {n}
+Top track of {name}	Популярный трек: {name}
+The track this mix started from	Трек, с которого начался микс
+For your taste for {tag}	Вам нравится {tag}
+found by {who}	источник: {who}
+Building the “{name}” mix…	Собираем микс «{name}»…
+“{name}” mix playing · {n} tracks, more come as you listen	Играет микс «{name}» · треков: {n}. Очередь будет пополняться.
+A mix is already being built.	Микс уже собирается.
+Can't build this mix right now (Deezer isn't answering).	Не удалось собрать микс: Deezer не отвечает.
+Made on this device, from what you play, skip and like.	Создан на этом устройстве с учётом прослушиваний, пропусков и отметок «Нравится».
+Open the home page to pick a few artists.	Откройте главную, чтобы выбрать несколько исполнителей.
+Artists	Исполнители
+Start my mix	Запустить мой микс
+An artist you like…	Любимый исполнитель…
+Search for an artist	Найти исполнителя
+{n} more…	И ещё {n}…
+To begin, pick 3 artists you like. The mix then learns from what you play.	Для начала выберите трёх любимых исполнителей. Затем микс будет учитывать ваши прослушивания.
+“{name}” mix	Микс «{name}»
+Deezer's player didn't take the list. Play the tracks from here:	Плеер Deezer не принял список. Запустите треки отсюда:
+Better Deezer Mix from this artist	Микс Better Deezer по исполнителю
+Better Deezer Mix from this track	Микс Better Deezer по треку
+Track not found.	Трек не найден.
+Why this track?	Почему этот трек?
+Familiar or discovery	Знакомое или открытия
+{n}% discoveries	Открытия: {n}%
+Adds ListenBrainz's similar artists and radios (MetaBrainz open data). Sends artist names, MusicBrainz ids and ISRCs to musicbrainz.org and listenbrainz.org, never anything about you.	Добавляет похожих исполнителей и радио ListenBrainz из открытых данных MetaBrainz. На musicbrainz.org и listenbrainz.org отправляются имена исполнителей, идентификаторы MusicBrainz и коды ISRC.
+{n} plays remembered on this device · {m} mix tracks	Прослушиваний на устройстве: {n} · треков в миксах: {m}
+Storage unavailable (private browsing?).	Локальное хранилище недоступно. Проверьте режим приватного просмотра.
+{n} plays imported.	Импортировано прослушиваний: {n}.
+File not recognized: {msg}	Файл не распознан: {msg}
+Familiar ↔ Discovery	Знакомое ↔ Открытия
+Share of tracks by artists you have never played.	Доля треков исполнителей, которых вы ещё не слушали.
+Card on the home page	Карточка на главной
+For you, Discovery, Rediscover.	«Для вас», «Открытия», «Вспомнить».
+Sources	Источники
+Similar artists, radios, top tracks and new releases (public API, no account).	Похожие исполнители, радио, популярные треки и новинки из открытого API Deezer.
+Your data	Ваши данные
+Export (JSON)	Экспортировать JSON
+Import	Импортировать
+{n} favorites imported.	Импортировано треков из избранного: {n}.
+Log in to Deezer to import your favorites.	Войдите в Deezer, чтобы импортировать избранное.
+Import my favorites	Импортировать моё избранное
+Erase the listening log, the learning and the recommendation cache on this device?	Удалить историю прослушиваний, результаты обучения и кэш рекомендаций на этом устройстве?
+Erase all	Удалить всё
+Listening log (for recommendations)	История прослушиваний для рекомендаций
+Remembers what you play, skip or like, on this device only. Better Deezer mixes use it.	Хранит прослушивания, пропуски и отметки «Нравится» на этом устройстве для миксов Better Deezer.
+For you	Для вас
+Rediscover	Вспомнить
+Artist	Исполнитель
+Track	Трек
+Better Deezer Mix	Микс Better Deezer
+Mixes made on this device from what you play: sections on the home page, track menus and artist pages. Sources: Deezer's public API (and ListenBrainz if you turn it on).	Миксы по вашим прослушиваниям создаются на этом устройстве. Ищите их на главной, в меню треков и на страницах исполнителей. Источники: открытый API Deezer и, если включить, ListenBrainz.
+You've played it to the end before	Вы уже слушали этот трек до конца
+Close to {via}, itself close to {seed}	Похоже на {via}, а тот напоминает {seed}
+ListenBrainz is on: your next mixes use it.	ListenBrainz включён и будет использоваться в следующих миксах.
+More varied mixes with ListenBrainz?	Сделать миксы разнообразнее с ListenBrainz?
+MetaBrainz's open data adds close artists and radios. Only artist and track names, ISRCs and MusicBrainz ids are sent to musicbrainz.org and listenbrainz.org, nothing about you.	Открытые данные MetaBrainz добавляют похожих исполнителей и радио. На musicbrainz.org и listenbrainz.org отправляются только названия треков, имена исполнителей, коды ISRC и идентификаторы MusicBrainz.
+Turn on	Включить
+No thanks	Нет, спасибо
+Playlists	Плейлисты
+Albums	Альбомы
+Favorites	Избранное
+Other	Другое
+Close artists	Похожие исполнители
+Second circle	Более широкий круг
+Artist radios	Радио исполнителей
+ListenBrainz radios	Радио ListenBrainz
+Tags	Теги
+Rediscovery	Возвращение к знакомому
+New releases	Новые релизы
+Your favorites	Ваше избранное
+Play some music: the numbers will show up here.	Статистика появится здесь после прослушивания.
+skipped within 30 s in your mixes	пропуски в миксах за первые 30 секунд
+skipped within 30 s in Flow	пропуски во Flow за первые 30 секунд
+discoveries played through or liked	открытия, дослушанные или добавленные в избранное
+likes per 100 mix tracks	отметок «Нравится» на 100 треков микса
+Tracks skipped within 30 s, by source, over 30 days:	Пропуски в первые 30 секунд по источникам за последние 30 дней:
+Right now: {names}	Сейчас: {names}
+The ranking learns from your reactions ({n} mix tracks judged).	Алгоритм учится по вашей реакции. Оценено треков из миксов: {n}.
+Learning starts after 20 mix tracks played or skipped ({n} so far).	Обучение начнётся после 20 прослушанных или пропущенных треков из миксов. Сейчас: {n}.
+What you like most: {list}	Ваши предпочтения: {list}
+Dashboard	Статистика
+The same filter as on album and playlist pages.	Фильтр также действует на страницах альбомов и плейлистов.
+From Deezer's mix inspired by “{title}”	Из микса Deezer по треку «{title}»
+Played by the same people as “{title}”	Этот трек слушают те же люди, что и «{title}»
+Less like this	Меньше похожего
+More like this	Больше похожего
+Skips this track; this artist leaves your mixes for 30 days	Пропускает трек и убирает исполнителя из миксов на 30 дней
+5 close tracks right after this one	5 похожих треков сразу после текущего
+Less {name}: out of your mixes for 30 days.	Исполнитель {name} убран из миксов на 30 дней.
+{n} close tracks coming right up.	Далее похожие треки ({n}).
+Nothing close to add right now.	Похожие треки пока не найдены.
+Your daily mixes	Ваши ежедневные миксы
+Daily mix {n}	Микс дня {n}
+Daily mix	Микс дня
+Play {name}	Воспроизвести {name}
+Daily mixes on the home page	Ежедневные миксы на главной
+One mix per family of your artists, remade every day.	Для каждой группы ваших исполнителей создаётся микс, который обновляется ежедневно.
+From your Flow, picked for you	Подобрано для вас из Flow
+From your playlist “{name}”	Из вашего плейлиста «{name}»
+Weekly discoveries	Открытия недели
+30 tracks, since {date}	30 треков с {date}
+New	Новое
+Chill	Расслабиться
+Focus	Сосредоточиться
+Energy	Зарядиться
+Party	На вечеринку
+Night	Ночью
+By mood	По настроению
+From {radio}, to your taste	По вашему вкусу из радио {radio}
+Better Deezer Mix card	Карточка миксов Better Deezer
+30 discoveries for you, the same all week, renewed on Monday.	30 открытий для вас. Подборка обновляется каждый понедельник.
+Chill, Focus, Energy, Party, Night.	Расслабиться, сосредоточиться, зарядиться, вечеринка и ночь.
+Mood	Настроение
+{mood} mood · “{radio}” radio	Настроение: {mood} · радио «{radio}»
+Importing your favorites…	Импортируем избранное…
+MetaBrainz open data. Sends artist and track names, ISRCs and MusicBrainz ids to musicbrainz.org and listenbrainz.org, nothing about you.	Открытые данные MetaBrainz. На musicbrainz.org и listenbrainz.org отправляются только имена исполнителей, названия треков, коды ISRC и идентификаторы MusicBrainz.
+Learn more	Подробнее
+Deezer favorites imported: {n}.	Импортировано треков из избранного Deezer: {n}.
+No favorites to import on this account.	В этом аккаунте нечего импортировать из избранного.
+Importing your favorites failed ({error}). It will try again on the next load.	Не удалось импортировать избранное ({error}). Импорт повторится при следующей загрузке.
+Your Deezer favorites are imported on the first run.	При первом запуске импортируется избранное Deezer.
+Less like this · Shift + −	Меньше похожего · Shift + −
+More like this · Shift + +	Больше похожего · Shift + +
+Play the For you mix	Запустить микс «Для вас»
+Preparing the mix…	Готовим микс…
+Playing: {name} · {i}/{n}	Играет: {name} · {i}/{n}
+Keep it going	Продолжать подбор
+Stop after this batch	Остановиться после этой подборки
+Mix paused: {name}	Микс на паузе: {name}
+Resume your mix	Продолжить микс
+Ready · {n} tracks for you	Готово · треков для вас: {n}
+Preparing your mix…	Готовим ваш микс…
+Made on this device, from what you play.	Создан на этом устройстве по вашим прослушиваниям.
+Resume	Продолжить
+This mix can't resume; start a new one.	Этот микс не удалось возобновить. Запустите новый.
+Resuming “{name}”	Возобновляем «{name}»
+Filter mixes	Фильтр миксов
+Your Better Deezer mixes	Ваши миксы Better Deezer
+30 tracks, new on Monday	30 треков, обновление в понедельник
+Ready	Готово
+Preparing…	Готовим…
+These mixes are on their way.	Эти миксы ещё готовятся.
+{n}/3 picked	Выбрано {n} из 3
+Pick 3 artists to start	Для начала выберите трёх исполнителей
+Retry importing favorites	Повторить импорт избранного
+One-click play, Discovery, Rediscover.	Воспроизведение в один щелчок, «Открытия», «Вспомнить».
+For you, Discovery, Rediscover	«Для вас», «Открытия», «Вспомнить»
+In the mixes carousel.	В подборке миксов.
+Better Deezer Mix from this album	Микс Better Deezer по альбому
+Better Deezer Mix from this playlist	Микс Better Deezer по плейлисту
+Mix: less like this (skips the track)	Микс: меньше похожего (пропустить трек)
+Mix: more like this (5 close tracks next)	Микс: больше похожего (далее 5 похожих треков)
+Daily	День
+Week	Неделя
+Mix from this track	Микс по этому треку
+Mix from the artist	Микс по исполнителю
+Mix from the album	Микс по альбому
+Mix from the playlist	Микс по плейлисту
+Week of {date}	Неделя с {date}
+Discoveries	Открытия
+{h} h {m} minutes	{h} ч {m} мин
+{m} minutes	{m} мин
+Log in to Deezer to add favorites.	Войдите в Deezer, чтобы добавлять треки в избранное.
+Favorite not saved, try again.	Не удалось сохранить в избранном. Попробуйте ещё раз.
+Making a fresh mix…	Собираем новый микс…
+Search within tracks	Поиск по трекам
+With {names}	С участием: {names}
+{n} tracks	Треков: {n}
+Shuffle	Перемешать
+Refresh mix	Обновить микс
+Favorite	Избранное
+Album	Альбом
+Duration	Длительность
+Pop.	Попул.
+Why this mix?	Почему этот микс?
+No track matches.	Подходящих треков нет.
+Explicit	Ненормативная лексика
+More options	Дополнительные действия
+Picked for this mix.	Подобрано для этого микса.
+This mix brings together {list}.	В этом миксе собраны: {list}.
+{n} tracks are by artists you have never played.	Треков от исполнителей, которых вы ещё не слушали: {n}.
+Everything is worked out on this device, from what you play, skip and like.	Подборка формируется на этом устройстве по вашим прослушиваниям, пропускам и отметкам «Нравится».
+Open {name}	Открыть {name}
+Remove from the mix	Убрать из микса
+Go to album	Перейти к альбому
+Go to artist	Перейти к исполнителю
+{n} tracks by artists close to the ones you love	похожие на любимых исполнители · треков: {n}
+{n} from a wider circle, to discover	из более широкого круга · треков: {n}
+{n} from Deezer's artist radios	из радио исполнителей Deezer · треков: {n}
+{n} from Deezer's mixes inspired by your recent tracks	из миксов Deezer по недавним прослушиваниям · треков: {n}
+{n} from your styles of the moment	из жанров, которые вы сейчас слушаете · треков: {n}
+{n} loved tracks you stopped playing	давно не слушали из избранного · треков: {n}
+{n} new releases by your artists	новые релизы ваших исполнителей · треков: {n}
+{n} of your favorites	из вашего избранного · треков: {n}
+{n} from your Flow	из вашего Flow · треков: {n}
+{n} from your playlists	из ваших плейлистов · треков: {n}
+{n} from Deezer's mood radios, sorted to your taste	из радио Deezer по настроению с учётом вашего вкуса · треков: {n}
+{n} by the artist it started from	от исполнителя, по которому собран микс · треков: {n}
+Mix settings	Настройки микса
+All settings	Все настройки
+Your mixes are on their way.	Ваши миксы ещё готовятся.
+Resume {name}	Возобновить {name}
+Playing · {i}/{n}	Играет · {i}/{n}
+The “For you” section of the home page (with Resume your mix).	Раздел «Для вас» на главной с кнопкой продолжения микса.
+30 discoveries for you, the same all week, renewed on Monday (in “For you”).	30 открытий в разделе «Для вас». Подборка обновляется каждый понедельник.
+Remove from Favorites	Убрать из избранного
+Add to Favorites	Добавить в избранное
+Added to {name}	Добавлено в «{name}»
+Log in to Deezer to add to a playlist.	Войдите в Deezer, чтобы добавлять треки в плейлисты.
+Not added to the playlist, try again.	Не удалось добавить в плейлист. Попробуйте ещё раз.
+Link copied	Ссылка скопирована
+and	и
+Show menu	Показать меню
+With	С участием
+Select all	Выбрать всё
+Actions on the selection	Действия с выбранным
+Select {name}	Выбрать {name}
+Play {name} by {artist}	Воспроизвести «{name}» — {artist}
+Popularity: {n} / 10	Популярность: {n} / 10
+Mix from this artist	Микс по этому исполнителю
+Play next	Воспроизвести следующим
+Add to queue	Добавить в очередь
+Remove from favorites	Убрать из избранного
+Add to favorites	Добавить в избранное
+Add to playlist...	Добавить в плейлист…
+Share	Поделиться
+Shuffle play	Играть вперемешку
+No playlist of yours	У вас пока нет плейлистов
+Log in to Deezer for your playlists	Войдите в Deezer, чтобы увидеть свои плейлисты
+Playlists unavailable	Плейлисты недоступны
+Plays next	Играет следующим
+Added to the queue	Добавлено в очередь
+Deezer's player did not answer.	Плеер Deezer не ответил.
+Back	Назад
+Sort playlists	Сортировать плейлисты
+Deezer order	Порядок Deezer
+Name A–Z	По названию А–Я
+Name Z–A	По названию Я–А
+Fans (most first)	Сначала с большим числом поклонников
+Tracks (most first)	Сначала с большим числом треков
+Recently updated	Недавно обновлённые
+Sort:	Сортировка:
+A sort menu above playlist grids (search results…): name, fans, track count, duration, newest and recently updated. The cards show no duration or date: for those three sorts Better Deezer asks Deezer's public API (the search you typed, or the playlists' ids), only while one of them is selected.	Меню над списком плейлистов сортирует их по названию, числу поклонников или треков, длительности, новизне или дате обновления. Когда для выбранной сортировки нужны длительность или даты, Better Deezer запрашивает их в открытом API Deezer.
+Duration (longest first)	Сначала самые длинные
+Newest first	Сначала новые
+Tell me about new versions	Сообщать о новых версиях
+Asks GitHub, once a day at most, whether a version is out. Nothing about you is sent.	Проверяет GitHub не чаще раза в день. Ваши данные не отправляются.
+Version {version} is available	Доступна версия {version}
+You have {version}.	У вас версия {version}.
+See what's new	Что нового
+Copy the command	Скопировать команду
+Command copied	Команда скопирована
+Deezer reloads once it is installed: the music stops.	После установки Deezer перезапустится и воспроизведение остановится.
+Installing…	Установка…
+The update did not go through. Run this command in PowerShell:	Не удалось обновить. Выполните эту команду в PowerShell:
+Run this command in PowerShell:	Выполните эту команду в PowerShell:
+Accept the install in your userscript manager, then reload Deezer.	Подтвердите установку в менеджере скриптов, затем перезагрузите Deezer.
+Replace the extension's folder with the one from the new zip, then reload it in chrome://extensions.	Замените папку расширения папкой из нового архива и перезагрузите его на странице chrome://extensions.
+Download	Скачать
+Updates	Обновления
+Your browser updates the extension by itself.	Браузер обновляет расширение автоматически.
+Not checked yet.	Проверка ещё не выполнялась.
+Up to date. Checked on {date}.	Установлена последняя версия. Проверено {date}.
+Installed version: {version}	Установлена версия {version}
+View	Посмотреть
+Check now	Проверить сейчас
+GitHub is not answering. Try again in a few minutes.	GitHub не отвечает. Повторите попытку через несколько минут.
+Modules	Модули
