@@ -78,10 +78,31 @@
 
     _findNativeDislike() {
       const player = document.getElementById("page_player") || document.querySelector('[data-testid="player_bar"]') || document;
-      return (
-        player.querySelector('[data-testid="dislike_button"], [data-testid="dont_recommend_button"], [data-testid*="ban_button"]') ||
-        player.querySelector('button[aria-label*="Не рекоменд"], button[aria-label*="Dislike"], button[aria-label*="Don\'t recommend"]')
-      );
+      const direct =
+        player.querySelector('[data-testid="dislike_button"], [data-testid="dont_recommend_button"], [data-testid*="ban_button"], [data-testid*="dislike"], [data-testid*="dont_recommend"], [data-testid*="not_interested"]') ||
+        player.querySelector('button[aria-label*="Не рекоменд" i], button[aria-label*="Не нрав" i], button[aria-label*="Исключ" i], button[aria-label*="Удалить из рекомендац" i], button[aria-label*="Dislike" i], button[aria-label*="Don\'t recommend" i], button[aria-label*="Exclude" i]');
+      if (direct && direct.id !== "cd-dislike-btn") return direct;
+
+      // Fallback: look at sibling buttons next to nativeLike or add-to-playlist (+) in the left player controls
+      const anchor =
+        this._findNativeLike() ||
+        player.querySelector('[data-testid*="add_to_playlist"], button[aria-label*="плейлист" i], button[aria-label*="playlist" i]');
+      const row = anchor?.closest("ul") || anchor?.parentElement?.parentElement || anchor?.parentElement;
+      if (row) {
+        for (const btn of row.querySelectorAll("button")) {
+          if (btn.id === "cd-dislike-btn" || btn.id === "cd-like-btn" || btn === anchor) continue;
+          const lbl = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`.toLowerCase();
+          if (lbl.includes("плейлист") || lbl.includes("playlist") || lbl.includes("очеред") || lbl.includes("queue") || lbl.includes("меню") || lbl.includes("more") || lbl.includes("ещё") || lbl.includes("опции")) {
+            continue;
+          }
+          // Crossed-out heart icon sits directly next to like/+ on the left of the player bar
+          const r = btn.getBoundingClientRect();
+          if (r.width > 0 && r.left < window.innerWidth * 0.45 && btn.querySelector("svg")) {
+            return btn;
+          }
+        }
+      }
+      return null;
     },
 
     _isNativeLiked(btn) {
@@ -94,31 +115,30 @@
       return false;
     },
 
-    _findTransportContainer() {
-      const prevBtn = document.querySelector('[data-testid="previous_track_button"]');
-      const nextBtn = document.querySelector('[data-testid="next_track_button"]');
+    _findTransportAnchors() {
+      const player = document.getElementById("page_player") || document.querySelector('[data-testid="player_bar"]') || document;
+      const prevBtn = player.querySelector('[data-testid="previous_track_button"]');
+      const nextBtn = player.querySelector('[data-testid="next_track_button"]');
       if (!prevBtn || !nextBtn) return null;
 
-      // Walk up from prevBtn until container holds prevBtn, nextBtn, and (if present) shuffle/repeat
-      let p = prevBtn.parentElement;
-      while (p && !p.contains(nextBtn)) p = p.parentElement;
-      if (!p) return null;
+      const shuffleBtn =
+        player.querySelector('[data-testid="shuffle_button"], [data-testid*="shuffle"]') ||
+        player.querySelector('button[aria-label*="Перемеш" i], button[aria-label*="Shuffle" i]');
+      const repeatBtn =
+        player.querySelector('[data-testid="repeat_button"], [data-testid*="repeat"]') ||
+        player.querySelector('button[aria-label*="Повтор" i], button[aria-label*="Repeat" i]');
 
-      // If shuffle or repeat sits one level higher in a parent flex/ul, step up to include them
-      const shuffleBtn = document.querySelector('[data-testid="shuffle_button"], [data-testid*="shuffle"]');
-      const repeatBtn = document.querySelector('[data-testid="repeat_button"], [data-testid*="repeat"]');
-      const outerTarget = shuffleBtn || repeatBtn;
-      if (outerTarget && !p.contains(outerTarget)) {
-        let up = p.parentElement;
-        let hops = 0;
-        while (up && hops < 3 && !up.contains(outerTarget)) {
-          up = up.parentElement;
-          hops++;
-        }
-        if (up && up.contains(outerTarget)) p = up;
-      }
+      const leftAnchor = shuffleBtn || prevBtn;
+      const rightAnchor = repeatBtn || nextBtn;
 
-      return p;
+      const leftItem = leftAnchor.closest("li") || leftAnchor;
+      const rightItem = rightAnchor.closest("li") || rightAnchor;
+      return {
+        leftContainer: leftItem.parentElement,
+        leftItem,
+        rightContainer: rightItem.parentElement,
+        rightItem
+      };
     },
 
     _mount() {
@@ -139,13 +159,11 @@
         return;
       }
 
-      const container = this._findTransportContainer();
-      if (!container) return;
+      const anchors = this._findTransportAnchors();
+      if (!anchors || !anchors.leftContainer || !anchors.rightContainer) return;
 
-      const isList = container.tagName === "UL" || container.tagName === "OL";
-
-      const wrapIfList = (btn) => {
-        if (!isList) return btn;
+      const wrapIfList = (container, btn) => {
+        if (container.tagName !== "UL" && container.tagName !== "OL") return btn;
         const li = document.createElement("li");
         li.setAttribute("data-cd-pc-wrap", "1");
         li.style.cssText = "display:inline-flex;align-items:center;list-style:none;";
@@ -172,7 +190,7 @@
           e.stopPropagation();
           this._onDislike();
         });
-        container.prepend(wrapIfList(dislikeBtn));
+        anchors.leftContainer.insertBefore(wrapIfList(anchors.leftContainer, dislikeBtn), anchors.leftItem);
       }
 
       if (!document.getElementById("cd-like-btn")) {
@@ -188,7 +206,7 @@
           e.stopPropagation();
           this._onLike();
         });
-        container.appendChild(wrapIfList(likeBtn));
+        anchors.rightContainer.insertBefore(wrapIfList(anchors.rightContainer, likeBtn), anchors.rightItem.nextSibling);
       }
 
       this._syncState();
