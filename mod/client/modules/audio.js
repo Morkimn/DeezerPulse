@@ -521,11 +521,13 @@
 
       if (this._eqAudioEl !== audioEl) {
         const src = audioEl.currentSrc || audioEl.src || "";
+        // Wait until an actual same-origin/MSE audio stream is loaded (never hijack empty <audio> before playback)
         const isSafeOrigin =
-          !src ||
-          src.startsWith("blob:") ||
-          src.startsWith(location.origin) ||
-          Boolean(audioEl.crossOrigin);
+          Boolean(src) &&
+          (src.startsWith("blob:") ||
+            src.startsWith(location.origin) ||
+            Boolean(audioEl.crossOrigin));
+        if (!src) return;
         if (!isSafeOrigin) {
           if (!this._eqWarnedCors) {
             this._eqWarnedCors = true;
