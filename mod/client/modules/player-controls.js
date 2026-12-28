@@ -85,21 +85,19 @@
         player.querySelector('button[aria-label*="Не рекоменд" i], button[aria-label*="Не нрав" i], button[aria-label*="Исключ" i], button[aria-label*="Удалить из рекомендац" i], button[aria-label*="Dislike" i], button[aria-label*="Don\'t recommend" i], button[aria-label*="Exclude" i]');
       if (direct && direct.id !== "cd-dislike-btn") return direct;
 
-      // Fallback: look at sibling buttons next to nativeLike or add-to-playlist (+) in the left player controls
+      // Fallback: look strictly inside the left-side track-actions list next to nativeLike / add-to-playlist (+)
       const anchor =
         this._findNativeLike() ||
         player.querySelector('[data-testid*="add_to_playlist"], button[aria-label*="плейлист" i], button[aria-label*="playlist" i]');
-      const row = anchor?.closest("ul") || anchor?.parentElement?.parentElement || anchor?.parentElement;
-      if (row) {
+      const row = anchor?.closest("ul") || anchor?.parentElement;
+      if (row && row !== player) {
+        const forbidden = /previous|next|play|pause|shuffle|repeat|назад|предыдущ|следующ|воспроизв|пауза|перемеш|повтор|плейлист|playlist|очеред|queue|меню|more|ещё|опции/i;
         for (const btn of row.querySelectorAll("button")) {
           if (btn.id === "cd-dislike-btn" || btn.id === "cd-like-btn" || btn === anchor) continue;
-          const lbl = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`.toLowerCase();
-          if (lbl.includes("плейлист") || lbl.includes("playlist") || lbl.includes("очеред") || lbl.includes("queue") || lbl.includes("меню") || lbl.includes("more") || lbl.includes("ещё") || lbl.includes("опции")) {
-            continue;
-          }
-          // Crossed-out heart icon sits directly next to like/+ on the left of the player bar
+          const lbl = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
+          if (forbidden.test(lbl)) continue;
           const r = btn.getBoundingClientRect();
-          if (r.width > 0 && r.left < window.innerWidth * 0.45 && btn.querySelector("svg")) {
+          if (r.width > 0 && r.left < window.innerWidth * 0.34 && btn.querySelector("svg")) {
             return btn;
           }
         }
