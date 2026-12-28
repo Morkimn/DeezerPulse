@@ -342,6 +342,28 @@ srv.listen(0,"127.0.0.1",function(){
   cbs.forEach(function(fn){try{fn();}catch(_){}});
 });
 
+if(process.platform==="win32"){
+  e.app.on("browser-window-created",function(_ev,win){
+    var fixMax=function(){
+      setTimeout(function(){
+        try{
+          if(!win||win.isDestroyed()||!win.isMaximized())return;
+          var bv=typeof win.getBrowserView==="function"?win.getBrowserView():null;
+          if(!bv)return;
+          var wa=e.screen.getDisplayMatching(win.getBounds()).workArea;
+          var cs=win.getContentSize();
+          if(wa&&wa.width>0&&wa.height>100){
+            bv.setBounds({x:0,y:32,width:Math.min(cs[0],wa.width),height:Math.max(200,wa.height-32)});
+          }
+        }catch(_){}
+      },40);
+    };
+    win.on("maximize",fixMax);
+    win.on("resized",fixMax);
+    win.on("ready-to-show",fixMax);
+  });
+}
+
 if(startMinimized){
   var hidOnce=false;
   e.app.on("browser-window-created",function(_ev,win){
