@@ -26,7 +26,7 @@ if ($DeezerPath) {
   $nodeArgs += @("--deezer", $DeezerPath)
 }
 
-Write-Host "==> CleanDeezer ($cmd)..." -ForegroundColor Cyan
+Write-Host "==> DeezerPulse ($cmd)..." -ForegroundColor Cyan
 & node @nodeArgs
 if ($LASTEXITCODE -ne 0) {
   exit $LASTEXITCODE

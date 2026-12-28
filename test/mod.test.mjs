@@ -48,7 +48,7 @@ test("ASAR patcher roundtrip: inject hook, verify SHA-256 integrity, and strip c
   assert.equal(getMainSource(asar), originalMain);
   assert.equal(hasCleanDeezerHook(originalMain), false);
 
-  const hook = buildHookSnippet("C:\\BDeezerAddons\\mod\\dist\\bundle.js", "C:\\BDeezerAddons\\mod\\plugins");
+  const hook = buildHookSnippet("C:\\DeezerPulse\\mod\\dist\\bundle.js", "C:\\DeezerPulse\\mod\\plugins");
   const patchedBuf = buildPatchedAsarBuffer(asar, originalMain + hook);
   const patched = readAsarBuffer(patchedBuf);
   const patchedMain = getMainSource(patched);

@@ -1,7 +1,26 @@
+# Build & dependencies
 /dist/
 /mod/dist/
 /node_modules/
+
+# Secrets, local configs & certificates
+.env
+.env.*
+*.key
+*.pem
+*secret*
+config.local.json
+
+# Electron archives & backups
+*.asar
+*.asar.*
+*.cd-backup
+*.bd-backup
+
+# Logs, temp & OS/IDE files
 *.tmp
 *.log
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
