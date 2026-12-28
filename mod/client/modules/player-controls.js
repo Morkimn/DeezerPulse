@@ -13,6 +13,8 @@
         "player-controls",
         `
         [data-cd-orig-like="1"] { display: none !important; }
+        [data-cd-pc-pos="left"], #cd-dislike-btn { order: -999 !important; }
+        [data-cd-pc-pos="right"], #cd-like-btn { order: 999 !important; }
         .cd-transport-btn {
           display: inline-flex;
           align-items: center;
@@ -162,10 +164,11 @@
       const anchors = this._findTransportAnchors();
       if (!anchors || !anchors.leftContainer || !anchors.rightContainer) return;
 
-      const wrapIfList = (container, btn) => {
+      const wrapIfList = (container, btn, pos) => {
         if (container.tagName !== "UL" && container.tagName !== "OL") return btn;
         const li = document.createElement("li");
         li.setAttribute("data-cd-pc-wrap", "1");
+        li.setAttribute("data-cd-pc-pos", pos);
         li.style.cssText = "display:inline-flex;align-items:center;list-style:none;";
         li.appendChild(btn);
         return li;
@@ -190,7 +193,7 @@
           e.stopPropagation();
           this._onDislike();
         });
-        anchors.leftContainer.insertBefore(wrapIfList(anchors.leftContainer, dislikeBtn), anchors.leftItem);
+        anchors.leftContainer.insertBefore(wrapIfList(anchors.leftContainer, dislikeBtn, "left"), anchors.leftItem);
       }
 
       if (!document.getElementById("cd-like-btn")) {
@@ -206,7 +209,7 @@
           e.stopPropagation();
           this._onLike();
         });
-        anchors.rightContainer.insertBefore(wrapIfList(anchors.rightContainer, likeBtn), anchors.rightItem.nextSibling);
+        anchors.rightContainer.insertBefore(wrapIfList(anchors.rightContainer, likeBtn, "right"), anchors.rightItem.nextSibling);
       }
 
       this._syncState();
