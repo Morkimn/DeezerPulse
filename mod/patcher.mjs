@@ -1,7 +1,7 @@
 import { access, copyFile, mkdir, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import {
@@ -57,10 +57,12 @@ async function stopDeezerIfRunning() {
 }
 
 function parseArgs(argv) {
-  const args = { command: argv[0] || "status", deezer: "", target: "" };
+  const args = { command: argv[0] || "status", deezer: "", target: "", relaunch: false };
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === "--deezer" && argv[i + 1]) {
       args.deezer = argv[++i];
+    } else if (argv[i] === "--relaunch") {
+      args.relaunch = true;
     } else if (!argv[i].startsWith("--") && !args.target) {
       args.target = argv[i];
     }
@@ -183,9 +185,13 @@ async function main() {
     const cleanSource = stripCleanDeezerHook(mainSource).source;
     const hook = buildHookSnippet(BUNDLE_PATH, PLUGINS_DIR, process.execPath);
     await writePatchedAsar(asarPath, asar, cleanSource + hook);
-    console.log(`CleanDeezer установлен (${built.modules} модулей, ${(built.bytes / 1024).toFixed(1)} КБ).`);
+    console.log(`DeezerPulse установлен (${built.modules} модулей, ${(built.bytes / 1024).toFixed(1)} КБ).`);
     console.log(`Папка доп. плагинов: ${PLUGINS_DIR}`);
-    if (stopped) {
+    if (args.relaunch) {
+      const child = spawn(deezerExe, [], { detached: true, stdio: "ignore", windowsHide: false });
+      child.unref();
+      console.log("Deezer перезапущен.");
+    } else if (stopped) {
       console.log("Deezer был закрыт для обновления app.asar — запустите Deezer заново.");
     }
     return;

@@ -163,11 +163,71 @@ var srv=http.createServer(function(req,res){
     res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({enabled:active}));
     return;
   }
-  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme")){
+  if(req.method==="GET"&&req.url==="/git-update-check"){
+    var projRootU=path.resolve(pluginsDir,"..","..");
+    var pkgVer="2.0.0";
+    try{pkgVer=JSON.parse(fs.readFileSync(path.join(projRootU,"package.json"),"utf8")).version||pkgVer;}catch(_){}
+    cp.execFile("git",["fetch","origin","--quiet"],{cwd:projRootU,windowsHide:true,timeout:12000},function(fetchErr){
+      cp.execFile("git",["rev-parse","--short","HEAD"],{cwd:projRootU,windowsHide:true,timeout:4000},function(e1,localOut){
+        cp.execFile("git",["rev-parse","--short","origin/main"],{cwd:projRootU,windowsHide:true,timeout:4000},function(e2,remOut){
+          cp.execFile("git",["rev-list","--count","HEAD..origin/main"],{cwd:projRootU,windowsHide:true,timeout:4000},function(e3,cntOut){
+            cp.execFile("git",["log","-1","--pretty=%s","origin/main"],{cwd:projRootU,windowsHide:true,timeout:4000},function(e4,msgOut){
+              var behind=e3?0:(parseInt(String(cntOut||"0").trim(),10)||0);
+              res.writeHead(200,{"Content-Type":"application/json"});
+              res.end(JSON.stringify({
+                ok:!fetchErr&&!e1&&!e2,
+                error:fetchErr?String(fetchErr.message||"git fetch failed"):"",
+                version:pkgVer,
+                localSha:String(localOut||"").trim(),
+                remoteSha:String(remOut||"").trim(),
+                behind:behind,
+                hasUpdate:behind>0,
+                latestMessage:String(msgOut||"").trim()
+              }));
+            });
+          });
+        });
+      });
+    });
+    return;
+  }
+  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/git-update-apply")){
     var raw="";
     req.on("data",function(c){raw+=c;if(raw.length>262144)req.destroy();});
     req.on("end",function(){
       var body={};try{body=JSON.parse(raw||"{}");}catch(_){}
+      if(req.url==="/git-update-apply"){
+        var projRootA=path.resolve(pluginsDir,"..","..");
+        var nodeBinA=(savedNodePath&&fs.existsSync(savedNodePath))?savedNodePath:(process.platform==="win32"?"node.exe":"node");
+        cp.execFile("git",["diff","--name-only","HEAD..origin/main"],{cwd:projRootA,windowsHide:true,timeout:5000},function(_de,diffOut){
+          var needAsar=String(diffOut||"").indexOf("mod/asar.mjs")!==-1;
+          cp.execFile("git",["pull","--ff-only"],{cwd:projRootA,windowsHide:true,timeout:15000},function(pullErr,pullOut){
+            if(pullErr){
+              res.writeHead(200,{"Content-Type":"application/json"});
+              res.end(JSON.stringify({ok:false,error:String(pullErr.message||"git pull failed")}));
+              return;
+            }
+            cp.execFile(nodeBinA,[path.join(projRootA,"mod","build.mjs")],{cwd:projRootA,windowsHide:true,timeout:15000},function(buildErr){
+              if(buildErr){
+                res.writeHead(200,{"Content-Type":"application/json"});
+                res.end(JSON.stringify({ok:false,error:String(buildErr.message||"build failed")}));
+                return;
+              }
+              res.writeHead(200,{"Content-Type":"application/json"});
+              res.end(JSON.stringify({ok:true,mode:needAsar?"relaunch":"reload",output:String(pullOut||"").trim()}));
+              if(needAsar){
+                setTimeout(function(){
+                  try{
+                    var ch=cp.spawn(nodeBinA,[path.join(projRootA,"mod","patcher.mjs"),"install","--relaunch"],{cwd:projRootA,detached:true,stdio:"ignore",windowsHide:true});
+                    ch.unref();
+                  }catch(_){}
+                },450);
+              }
+            });
+          });
+        });
+        return;
+      }
       if(req.url==="/titlebar-theme"){
         var colorRe=/^#[0-9a-f]{6}$/i;
         var bg=colorRe.test(String(body.bg||""))?String(body.bg):"#121216";

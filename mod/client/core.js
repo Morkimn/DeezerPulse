@@ -60,11 +60,11 @@
     },
 
     /* ---------- Secure Main-Process Bridge ---------- */
-    async bridge(path, { method = "GET", body } = {}) {
+    async bridge(path, { method = "GET", body, timeoutMs = 5000 } = {}) {
       const b = window.__CD_BRIDGE__;
       if (!b?.url || !b?.token) return null;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
         const res = await fetch(`${b.url}${path}`, {
           method,

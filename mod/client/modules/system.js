@@ -4,6 +4,9 @@
     description: "Автозапуск Deezer при старте Windows (включая свёрнутый режим) и экспорт/импорт настроек.",
     defaultEnabled: true,
 
+    _bootUpdateTimer: null,
+    _lastUpdateCheck: null,
+
     setup(CD) {
       this._CD = CD;
       if (CD.getSetting("system:preventSleep", false)) {
@@ -21,11 +24,155 @@
         order: 20,
         render: (el) => this._renderSecurity(el)
       });
+      CD.registerTab("updates", {
+        title: "Обновления",
+        group: "Система",
+        order: 30,
+        render: (el) => this._renderUpdates(el)
+      });
+
+      if (CD.getSetting("system:checkUpdatesOnBoot", true) !== false) {
+        this._bootUpdateTimer = setTimeout(() => this._checkAndMaybeAutoUpdate(), 4000);
+      }
     },
 
     teardown(CD) {
+      clearTimeout(this._bootUpdateTimer);
       CD.tabs.delete("system");
       CD.tabs.delete("plugins-sec");
+      CD.tabs.delete("updates");
+    },
+
+    async _checkUpdates() {
+      const res = await this._CD.bridge("/git-update-check", { method: "GET", timeoutMs: 20000 });
+      if (res) this._lastUpdateCheck = { ...res, checkedAt: Date.now() };
+      return res;
+    },
+
+    async _applyUpdate() {
+      const CD = this._CD;
+      const res = await CD.bridge("/git-update-apply", { method: "POST", body: {}, timeoutMs: 30000 });
+      if (!res?.ok) {
+        CD.toast(res?.error ? `Ошибка обновления: ${res.error}` : "Не удалось установить обновление");
+        return false;
+      }
+      if (res.mode === "relaunch") {
+        CD.toast("Обновление установлено — перезапуск Deezer...", 4000);
+      } else {
+        CD.toast("DeezerPulse обновлён — перезагрузка интерфейса...", 2500);
+        setTimeout(() => location.reload(), 900);
+      }
+      return true;
+    },
+
+    async _checkAndMaybeAutoUpdate() {
+      const CD = this._CD;
+      const info = await this._checkUpdates();
+      if (!info?.ok || !info.hasUpdate) return;
+      if (CD.getSetting("system:autoUpdate", true) !== false) {
+        CD.toast(`Найдено обновление DeezerPulse (+${info.behind}) — устанавливаю...`, 4000);
+        await this._applyUpdate();
+      } else {
+        CD.toast(`Доступно обновление DeezerPulse (+${info.behind}): «${info.latestMessage || info.remoteSha}»`, 6000);
+      }
+    },
+
+    async _renderUpdates(el) {
+      const CD = this._CD;
+      el.innerHTML = "";
+
+      const statusCard = document.createElement("div");
+      statusCard.className = "cd-card";
+      const renderStatus = (info, loading = false) => {
+        if (loading) {
+          statusCard.innerHTML = `
+            <div class="cd-row">
+              <div>
+                <div class="cd-card-title">DeezerPulse · Проверка Git</div>
+                <div class="cd-muted" style="margin-top:4px">Запрос обновлений с origin/main...</div>
+              </div>
+              <span class="cd-status"><span class="cd-dot"></span>Проверка</span>
+            </div>
+          `;
+          return;
+        }
+        if (!info) {
+          statusCard.innerHTML = `
+            <div class="cd-card-title" style="margin-bottom:6px">Мост обновлений недоступен</div>
+            <div class="cd-muted">Переустановите хук командой <kbd class="cd-kbd">.\install.ps1</kbd> и перезапустите Deezer</div>
+          `;
+          return;
+        }
+        const badgeText = !info.ok
+          ? "Ошибка проверки"
+          : info.hasUpdate
+            ? `Доступно обновление (+${info.behind})`
+            : "Актуальная версия";
+        const detail = !info.ok
+          ? info.error || "Не удалось подключиться к Git-репозиторию"
+          : info.hasUpdate
+            ? `Последний коммит (${info.remoteSha}): ${info.latestMessage || "обновление"}`
+            : `Версия v${info.version} · коммит ${info.localSha || "—"}`;
+
+        statusCard.innerHTML = `
+          <div class="cd-row" style="margin-bottom:12px">
+            <div class="cd-field-copy">
+              <div class="cd-card-title">DeezerPulse v${CD.esc(info.version || "2.0.0")}</div>
+              <div class="cd-muted" style="margin-top:4px">${CD.esc(detail)}</div>
+            </div>
+            <span class="cd-status"><span class="cd-dot ${info.ok && !info.hasUpdate ? "live" : ""}"></span>${CD.esc(badgeText)}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="cd-btn secondary" id="cd-upd-check">Проверить обновления</button>
+            ${info.hasUpdate ? `<button type="button" class="cd-btn" id="cd-upd-apply">Обновить сейчас</button>` : ""}
+          </div>
+        `;
+        statusCard.querySelector("#cd-upd-check")?.addEventListener("click", async () => {
+          renderStatus(null, true);
+          const fresh = await this._checkUpdates();
+          renderStatus(fresh, false);
+        });
+        statusCard.querySelector("#cd-upd-apply")?.addEventListener("click", async (e) => {
+          e.currentTarget.disabled = true;
+          e.currentTarget.textContent = "Обновление...";
+          const ok = await this._applyUpdate();
+          if (!ok) {
+            const fresh = await this._checkUpdates();
+            renderStatus(fresh, false);
+          }
+        });
+      };
+
+      el.appendChild(statusCard);
+
+      const optsCard = document.createElement("div");
+      optsCard.className = "cd-card";
+      optsCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Автоматическое обновление с Git</div>`;
+      CD.renderSettingsSchema(optsCard, [
+        {
+          key: "system:checkUpdatesOnBoot",
+          type: "toggle",
+          label: "Проверять обновления при запуске Deezer",
+          hint: "Выполняет тихий git fetch при старте приложения",
+          default: true
+        },
+        {
+          key: "system:autoUpdate",
+          type: "toggle",
+          label: "Автоматически обновляться при появлении новой версии",
+          hint: "Подтягивает изменения с GitHub, пересобирает бандл и перезагружает мод (или перезапускает Deezer при обновлении хука)",
+          default: true
+        }
+      ]);
+      el.appendChild(optsCard);
+
+      if (this._lastUpdateCheck && Date.now() - this._lastUpdateCheck.checkedAt < 60_000) {
+        renderStatus(this._lastUpdateCheck, false);
+      } else {
+        renderStatus(null, true);
+        const fresh = await this._checkUpdates();
+        renderStatus(fresh, false);
+      }
     },
 
     _renderSecurity(el) {
