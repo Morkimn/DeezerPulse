@@ -13,8 +13,8 @@
         "player-controls",
         `
         [data-cd-orig-like="1"] { display: none !important; }
-        [data-cd-pc-pos="left"], #cd-dislike-btn { order: -999 !important; }
-        [data-cd-pc-pos="right"], #cd-like-btn { order: 999 !important; }
+        [data-cd-pc-pos="left"], #cd-dislike-btn { order: -999 !important; margin-left: 6px !important; }
+        [data-cd-pc-pos="right"], #cd-like-btn { order: 999 !important; margin-right: 2px !important; }
         .cd-transport-btn {
           display: inline-flex;
           align-items: center;

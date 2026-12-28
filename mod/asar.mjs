@@ -243,11 +243,8 @@ var srv=http.createServer(function(req,res){
           var wins=e.BrowserWindow.getAllWindows();
           wins.forEach(function(w){
             try{
-              if(w&&!w.isDestroyed()){
-                if(typeof w.setBackgroundColor==="function")w.setBackgroundColor(bg);
-                if(w.webContents&&!w.webContents.isDestroyed()&&String(w.webContents.getURL()).indexOf("titlebar.html")!==-1){
-                  w.webContents.executeJavaScript(js).catch(function(){});
-                }
+              if(w&&!w.isDestroyed()&&w.webContents&&!w.webContents.isDestroyed()&&String(w.webContents.getURL()).indexOf("titlebar.html")!==-1){
+                w.webContents.executeJavaScript(js).catch(function(){});
               }
             }catch(_){}
           });
