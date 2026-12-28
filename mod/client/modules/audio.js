@@ -475,8 +475,8 @@
       });
       ext.querySelector("#cd-pop-eq-open").addEventListener("click", (e) => {
         e.stopPropagation();
-        document.body.click();
-        CD.openPanel("audio");
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+        setTimeout(() => CD.openPanel("audio"), 0);
       });
 
       const waveBtns = ext.querySelector("#cd-pop-wave-btns");
@@ -491,15 +491,15 @@
           e.stopPropagation();
           const reco = CD.modules.get("reco");
           if (reco?.active) {
-            document.body.click();
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
             reco.generateMix(btn.dataset.wave);
           }
         });
       });
       ext.querySelector("#cd-pop-wave-cfg").addEventListener("click", (e) => {
         e.stopPropagation();
-        document.body.click();
-        CD.openPanel("mixes");
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+        setTimeout(() => CD.openPanel("mixes"), 0);
       });
 
       container.appendChild(ext);

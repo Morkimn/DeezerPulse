@@ -585,8 +585,10 @@
           item.addEventListener("click", (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            document.body.click();
-            this.openPanel("modules");
+            // Close Deezer's React profile popover cleanly via Escape + mousedown before opening our modal
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+            document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+            setTimeout(() => this.openPanel("modules"), 0);
           });
           menu.prepend(item);
         }
@@ -653,7 +655,7 @@
           --cd-shadow: rgba(0, 0, 0, 0.52);
           position: fixed;
           inset: 0;
-          z-index: 99992;
+          z-index: 2147483640;
           background: rgba(0, 0, 0, 0.56);
           display: none;
           align-items: center;
@@ -688,8 +690,8 @@
         }
 
         #cd-panel {
-          width: min(920px, 94vw);
-          height: min(680px, 86vh);
+          width: min(920px, calc(100vw - 32px));
+          height: min(680px, calc(100vh - 32px));
           background: var(--cd-bg);
           color: var(--cd-text);
           border: 1px solid var(--cd-line);
@@ -990,7 +992,7 @@
           position: fixed;
           right: 24px;
           bottom: 100px;
-          z-index: 99999;
+          z-index: 2147483645;
           display: flex;
           flex-direction: column;
           gap: 8px;

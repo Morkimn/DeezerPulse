@@ -38,6 +38,9 @@
           left: 50%;
           bottom: 92px;
           transform: translateX(-50%);
+          max-width: calc(100vw - 24px);
+          flex-wrap: wrap;
+          justify-content: center;
           z-index: 99985;
           display: none;
           align-items: center;

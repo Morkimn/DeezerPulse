@@ -135,7 +135,7 @@
           width: 100vw;
           height: 100vh;
           box-sizing: border-box;
-          z-index: 99991;
+          z-index: 2147483635;
           background: #0e0e10;
           color: #f5f5f7;
           display: none;
