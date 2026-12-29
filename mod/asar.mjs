@@ -344,23 +344,29 @@ srv.listen(0,"127.0.0.1",function(){
 
 if(process.platform==="win32"){
   e.app.on("browser-window-created",function(_ev,win){
-    var fixMax=function(){
+    var fixBounds=function(){
       setTimeout(function(){
         try{
-          if(!win||win.isDestroyed()||!win.isMaximized())return;
+          if(!win||win.isDestroyed())return;
           var bv=typeof win.getBrowserView==="function"?win.getBrowserView():null;
           if(!bv)return;
-          var wa=e.screen.getDisplayMatching(win.getBounds()).workArea;
           var cs=win.getContentSize();
-          if(wa&&wa.width>0&&wa.height>100){
-            bv.setBounds({x:0,y:32,width:Math.min(cs[0],wa.width),height:Math.max(200,wa.height-32)});
+          if(!cs||cs[0]<=0||cs[1]<=100)return;
+          if(win.isMaximized()){
+            var wa=e.screen.getDisplayMatching(win.getBounds()).workArea;
+            if(wa&&wa.width>0&&wa.height>100){
+              bv.setBounds({x:0,y:32,width:Math.min(cs[0],wa.width),height:Math.max(200,wa.height-32)});
+            }
+          }else{
+            bv.setBounds({x:0,y:32,width:cs[0],height:Math.max(200,cs[1]-32)});
           }
         }catch(_){}
-      },40);
+      },50);
     };
-    win.on("maximize",fixMax);
-    win.on("resized",fixMax);
-    win.on("ready-to-show",fixMax);
+    win.on("maximize",fixBounds);
+    win.on("unmaximize",fixBounds);
+    win.on("resized",fixBounds);
+    win.on("ready-to-show",fixBounds);
   });
 }
 
