@@ -118,16 +118,20 @@
         return;
       }
 
-      if (!window.documentPictureInPicture?.requestWindow) {
-        this._CD.toast("Document Picture-in-Picture не поддерживается в этой версии Electron");
-        return;
-      }
-
       try {
-        const win = await window.documentPictureInPicture.requestWindow({ width: 356, height: 158 });
+        const win = window.open("about:blank", "cd-miniplayer", "width=356,height=158,resizable=yes");
+        if (!win) {
+          this._CD.toast("Не удалось открыть мини-плеер");
+          return;
+        }
         this._pipWin = win;
         document.getElementById("cd-player-pip-btn")?.classList.add("active");
 
+        if (!win.document.head || !win.document.body) {
+          win.document.open();
+          win.document.write("<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>");
+          win.document.close();
+        }
         win.document.title = "Deezer · Мини-плеер";
         const style = win.document.createElement("style");
         style.textContent = `
@@ -194,12 +198,15 @@
         win.document.getElementById("p-next").addEventListener("click", () => this._CD.dz.next());
         win.document.getElementById("p-toggle").addEventListener("click", () => this._CD.dz.togglePlay());
 
-        win.addEventListener("pagehide", () => {
+        const onClose = () => {
           this._pipWin = null;
           document.getElementById("cd-player-pip-btn")?.classList.remove("active");
-        });
+        };
+        win.addEventListener("pagehide", onClose);
+        win.addEventListener("beforeunload", onClose);
 
         this._sync();
+        try { win.focus(); } catch {}
       } catch (err) {
         this._CD.log("miniplayer error:", err);
       }
