@@ -6,9 +6,6 @@ I built this because I wanted a few quality-of-life fixes (proper volume curve, 
 
 ## Screenshots
 
-### Player, adaptive titlebar & audio popup
-![DeezerPulse player and audio popup](docs/screenshots/player-audio.jpg)
-
 ### Settings panel (matches Deezer's light/dark theme)
 ![DeezerPulse settings](docs/screenshots/settings.jpg)
 
