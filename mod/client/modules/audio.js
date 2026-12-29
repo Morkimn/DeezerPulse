@@ -53,6 +53,15 @@
         const v = Number(Array.isArray(gains) ? gains[i] : 0);
         return Number.isFinite(v) ? Math.max(-12, Math.min(12, Math.round(v * 2) / 2)) : 0;
       });
+    },
+
+    /** Perceptually uniform logarithmic volume curve (maps slider 0..1 to audio amplitude 0..1). */
+    curveVolume(linear, exponent = 2.5) {
+      const u = Math.max(0, Math.min(1, Number(linear) || 0));
+      if (u <= 0) return 0;
+      if (u >= 1) return 1;
+      const exp = Math.max(1, Math.min(4, Number(exponent) || 2.5));
+      return Math.pow(u, exp);
     }
   };
 
@@ -77,6 +86,8 @@
     _eqAudioEl: null,
     _eqFilters: [],
     _eqWarnedCors: false,
+    _origVolDesc: null,
+    _volPatched: false,
 
     setup(CD) {
       this._CD = CD;
@@ -314,6 +325,7 @@
 
       this._ensureBadgeMounted();
       this._watchAudioPopover();
+      this._installLogVolume();
 
       CD.registerTab("audio", {
         title: "Аудио и кроссфейд",
@@ -336,9 +348,67 @@
       this._badge = null;
       this._popObserver?.disconnect();
       document.querySelectorAll(".cd-audio-pop-ext").forEach((el) => el.remove());
+      this._uninstallLogVolume();
       this._resetEqGains(true);
       CD.removeStyle("audio");
       CD.tabs.delete("audio");
+    },
+
+    _installLogVolume() {
+      if (this._volPatched || typeof HTMLMediaElement === "undefined") return;
+      const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
+      if (!desc?.get || !desc?.set || !desc.configurable) return;
+      this._origVolDesc = desc;
+      const self = this;
+
+      Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get() {
+          if (typeof this.__cdLinearVol === "number") return this.__cdLinearVol;
+          return desc.get.call(this);
+        },
+        set(val) {
+          const lin = Math.max(0, Math.min(1, Number(val)));
+          if (!Number.isFinite(lin)) return;
+          this.__cdLinearVol = lin;
+          const useLog = self._CD?.getSetting("audio:logVolume", true) !== false;
+          const exp = Number(self._CD?.getSetting("audio:logVolumeExp", 2.5)) || 2.5;
+          const out = useLog ? AudioMath.curveVolume(lin, exp) : lin;
+          desc.set.call(this, out);
+        }
+      });
+      this._volPatched = true;
+      this._reapplyLogVolume();
+    },
+
+    _reapplyLogVolume() {
+      if (!this._volPatched || !this._origVolDesc) return;
+      const useLog = this._CD?.getSetting("audio:logVolume", true) !== false;
+      const exp = Number(this._CD?.getSetting("audio:logVolumeExp", 2.5)) || 2.5;
+      document.querySelectorAll("audio, video").forEach((el) => {
+        try {
+          const lin = typeof el.__cdLinearVol === "number" ? el.__cdLinearVol : this._origVolDesc.get.call(el);
+          el.__cdLinearVol = lin;
+          this._origVolDesc.set.call(el, useLog ? AudioMath.curveVolume(lin, exp) : lin);
+        } catch {}
+      });
+    },
+
+    _uninstallLogVolume() {
+      if (!this._volPatched || !this._origVolDesc) return;
+      const desc = this._origVolDesc;
+      document.querySelectorAll("audio, video").forEach((el) => {
+        try {
+          if (typeof el.__cdLinearVol === "number") {
+            desc.set.call(el, el.__cdLinearVol);
+            delete el.__cdLinearVol;
+          }
+        } catch {}
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, "volume", desc);
+      this._volPatched = false;
+      this._origVolDesc = null;
     },
 
     _watchAudioPopover() {
@@ -754,6 +824,33 @@
     _render(el) {
       const CD = this._CD;
       el.innerHTML = "";
+
+      const volCard = document.createElement("div");
+      volCard.className = "cd-card";
+      volCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Шкала громкости (как в студийных плеерах)</div>`;
+      CD.renderSettingsSchema(volCard, [
+        {
+          key: "audio:logVolume",
+          type: "toggle",
+          label: "Логарифмическая кривая громкости",
+          hint: "Равномерное изменение громкости по всей длине ползунка вместо резкого скачка в самом начале",
+          default: true,
+          onChange: () => this._reapplyLogVolume()
+        },
+        {
+          key: "audio:logVolumeExp",
+          type: "range",
+          label: "Плавность кривой",
+          hint: "2.0 — мягкая, 2.5 — оптимальная, 3.0+ — сверхточная на тихой громкости",
+          min: 1.5,
+          max: 3.5,
+          step: 0.1,
+          unit: "x",
+          default: 2.5,
+          onChange: () => this._reapplyLogVolume()
+        }
+      ]);
+      el.appendChild(volCard);
 
       const cfCard = document.createElement("div");
       cfCard.className = "cd-card";

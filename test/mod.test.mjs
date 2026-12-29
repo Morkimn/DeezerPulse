@@ -235,6 +235,12 @@ test("AudioMath EQ presets and sanitizeEqGains clamp values safely", async () =>
   assert.equal(clamped[2], 0);
   assert.equal(clamped[3], 3.5);
   assert.equal(clamped.length, 10);
+
+  // Logarithmic volume curve
+  assert.equal(A.curveVolume(0, 2.5), 0);
+  assert.equal(A.curveVolume(1, 2.5), 1);
+  assert.ok(A.curveVolume(0.5, 2.5) > 0.15 && A.curveVolume(0.5, 2.5) < 0.2);
+  assert.ok(A.curveVolume(0.25, 2.5) < 0.05);
 });
 
 test("PlaylistTools.findDuplicates detects duplicate tracks across editions", async () => {
