@@ -145,7 +145,7 @@ function writeAutostart(enabled,minimized,cb){
 
 var srv=http.createServer(function(req,res){
   var origin=req.headers.origin||"";
-  if(origin==="https://www.deezer.com"||origin==="https://deezer.com"){
+  if(origin==="https://www.deezer.com"||origin==="https://deezer.com"||((origin==="file://"||origin==="null")&&req.url==="/titlebar-action")){
     res.setHeader("Access-Control-Allow-Origin",origin);
   }
   res.setHeader("Access-Control-Allow-Methods","GET, POST, OPTIONS");
@@ -181,12 +181,39 @@ var srv=http.createServer(function(req,res){
     });
   }
   if(req.method==="GET"&&req.url==="/git-update-check")return update("check");
-  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/git-update-apply")){
+  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/titlebar-action"||req.url==="/git-update-apply")){
     var raw="";
     req.on("data",function(c){raw+=c;if(raw.length>262144)req.destroy();});
     req.on("end",function(){
       var body={};try{body=JSON.parse(raw||"{}");}catch(_){}
       if(req.url==="/git-update-apply")return update(body.restore?"restore":"apply",body.target);
+      if(req.url==="/titlebar-action"){
+        var tbAct=String(body.action||"");
+        var tbCode="";
+        if(tbAct==="settings"){
+          tbCode="(function(){var cd=window.CleanDeezer;if(!cd)return;if(cd._panelOpen)cd.closePanel();else cd.openPanel(cd._activeTab);})();";
+        }else if(tbAct==="miniplayer"){
+          tbCode="(function(){var cd=window.CleanDeezer;if(!cd)return;var m=cd.modules&&cd.modules.get('miniplayer');if(m&&m.active&&typeof m.toggle==='function')m.toggle();else if(cd.toast)cd.toast('Модуль «Мини-плеер» отключён в настройках');})();";
+        }else{
+          res.writeHead(400);res.end();return;
+        }
+        try{
+          var target=null;
+          var allWc=e.webContents.getAllWebContents();
+          for(var i=0;i<allWc.length;i++){
+            var w=allWc[i];
+            try{
+              if(w&&!w.isDestroyed()&&re.test(String(w.getURL()||""))){target=w;break;}
+            }catch(_){}
+          }
+          if(target){
+            try{target.focus();}catch(_){}
+            target.executeJavaScript(tbCode,true).catch(function(){});
+          }
+          res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:Boolean(target)}));
+        }catch(_){res.writeHead(500);res.end();}
+        return;
+      }
       if(req.url==="/titlebar-theme"){
         var colorRe=/^#[0-9a-f]{6}$/i;
         var bg=colorRe.test(String(body.bg||""))?String(body.bg):"#121216";
@@ -339,6 +366,42 @@ if(startMinimized){
   });
 }
 
+function injectTitlebar(wc){
+  whenBridgeReady(function(){
+    if(!wc||wc.isDestroyed())return;
+    var css="#cd-titlebar-actions{display:flex;align-items:center;right:138px;top:0;height:32px;user-select:none;cursor:default;}"
+      +"[dir='rtl'] #cd-titlebar-actions{right:auto;left:138px;}"
+      +"#cd-titlebar-actions .button{display:flex;justify-content:center;align-items:center;width:46px;height:32px;cursor:default;}"
+      +"#cd-titlebar-actions .cd-tb-icon{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;opacity:0.9;}"
+      +"#cd-titlebar-actions .button:hover .cd-tb-icon{opacity:1;}";
+    var html="<div class=\\"button\\" id=\\"cd-tb-settings\\" title=\\"Настройки мода (Alt+M)\\" role=\\"button\\" aria-label=\\"Настройки мода\\">"
+      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><circle cx=\\"12\\" cy=\\"12\\" r=\\"3\\"></circle><path d=\\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z\\"></path></svg>"
+      +"</div>"
+      +"<div class=\\"button\\" id=\\"cd-tb-miniplayer\\" title=\\"Мини-плеер (Alt+P)\\" role=\\"button\\" aria-label=\\"Мини-плеер\\">"
+      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><path d=\\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\\"></path><polyline points=\\"15 3 21 3 21 9\\"></polyline><line x1=\\"10\\" y1=\\"14\\" x2=\\"21\\" y2=\\"3\\"></line></svg>"
+      +"</div>";
+    var js="(function(){"
+      +"var s=document.getElementById('cd-tb-actions-style');"
+      +"if(!s){s=document.createElement('style');s.id='cd-tb-actions-style';document.head.appendChild(s);}"
+      +"s.textContent="+JSON.stringify(css)+";"
+      +"if(document.getElementById('cd-titlebar-actions'))return;"
+      +"var wrap=document.createElement('div');"
+      +"wrap.className='topbar not-draggable';"
+      +"wrap.id='cd-titlebar-actions';"
+      +"wrap.innerHTML="+JSON.stringify(html)+";"
+      +"var host=document.getElementById('headerbar')||document.body;"
+      +"host.appendChild(wrap);"
+      +"function send(act){"
+      +"fetch("+JSON.stringify(bridgeUrl)+"+'/titlebar-action',{method:'POST',mode:'cors',credentials:'omit',headers:{'Content-Type':'application/json','X-CD-Token':"+JSON.stringify(bridgeToken)+"},body:JSON.stringify({action:act})}).catch(function(){});"
+      +"}"
+      +"var bSet=document.getElementById('cd-tb-settings');"
+      +"var bPip=document.getElementById('cd-tb-miniplayer');"
+      +"if(bSet)bSet.addEventListener('click',function(ev){ev.stopPropagation();send('settings');});"
+      +"if(bPip)bPip.addEventListener('click',function(ev){ev.stopPropagation();send('miniplayer');});"
+      +"})();";
+    wc.executeJavaScript(js).catch(function(){});
+  });
+}
 function runFile(wc,file,done){
   fs.readFile(file,"utf8",function(err,src){
     if(err||!src||wc.isDestroyed()){if(done)done();return;}
@@ -348,6 +411,10 @@ function runFile(wc,file,done){
 e.app.on("web-contents-created",function(_ev,wc){
   wc.on("dom-ready",function(){
     var url="";try{url=wc.getURL();}catch(_){}
+    if(url.indexOf("titlebar.html")!==-1){
+      injectTitlebar(wc);
+      return;
+    }
     if(!re.test(url))return;
     whenBridgeReady(function(){
       if(wc.isDestroyed())return;

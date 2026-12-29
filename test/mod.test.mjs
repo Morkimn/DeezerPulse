@@ -274,3 +274,12 @@ test("scaffoldPlugin creates manifest.json and index.js and rejects invalid ids"
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("ASAR hook snippet is syntactically valid and wires titlebar settings + miniplayer buttons", () => {
+  const hook = buildHookSnippet("C:\\DeezerPulse\\mod\\dist\\bundle.js", "C:\\DeezerPulse\\mod\\plugins");
+  assert.doesNotThrow(() => new vm.Script(hook));
+  assert.ok(hook.includes("/titlebar-action"));
+  assert.ok(hook.includes("cd-tb-settings"));
+  assert.ok(hook.includes("cd-tb-miniplayer"));
+  assert.ok(hook.includes("cd-titlebar-actions"));
+});
