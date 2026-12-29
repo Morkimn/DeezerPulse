@@ -9,17 +9,61 @@
 
   const STORAGE_KEY = "cd:settings:v1";
 
-  const GROUP_ORDER = ["Общие", "Аудио и плеер", "Рекомендации", "Интеграции", "Система"];
+  const TAB_LAYOUT = {
+    "Плеер": [
+      ["audio", "Звук и громкость", "профили кривая нормализация кроссфейд переходы качество кодек"],
+      ["equalizer", "Эквалайзер", "eq бас частоты полосы"],
+      ["lyrics", "Тексты песен", "lrclib кэш синхронизация"],
+      ["sleep", "Таймер сна"]
+    ],
+    "Моя музыка": [
+      ["queues", "Очереди", "сохранённые"],
+      ["mixes", "Моя волна", "миксы рекомендации скрыть блокировка дизлайк"],
+      ["stats", "Статистика", "история прослушивания артисты треки"]
+    ],
+    "Интерфейс и управление": [
+      ["appearance", "Оформление", "акцент цвет тема css"],
+      ["menu-hide", "Боковое меню", "разделы библиотека сайдбар плейлисты"],
+      ["hotkeys", "Горячие клавиши", "хоткеи"]
+    ],
+    "Система": [
+      ["system", "Приложение", "автозапуск резервные копии экспорт импорт экономия ресурсов"],
+      ["rpc", "Discord RPC", "статус интеграция"],
+      ["modules", "Модули", "включить выключить"],
+      ["plugins-sec", "Плагины и безопасность"],
+      ["updates", "Обновления", "git версия"]
+    ]
+  };
+  const GROUP_ORDER = Object.keys(TAB_LAYOUT);
 
   const CD = (window.CleanDeezer = {
-    version: "2.2.0",
+    version: "2.3.0",
+
+    volume: {
+      base: null,
+      written: null,
+      audio: 1,
+      sleep: 1,
+      apply(source, factor, current = CD.dz.state()?.volume) {
+        this[source] = Number.isFinite(factor) ? Math.max(0, factor) : 1;
+        if (this.batching || !Number.isFinite(current)) return;
+        const owned = this.written !== null && (current === 0 ? this.written === 0 : Math.abs(current - this.written) < 0.0051);
+        if (!owned || this.base === null) this.base = current;
+        const gain = this.audio * this.sleep;
+        const value = Math.min(1, Math.max(0, this.base * gain));
+        if (Math.abs(current - value) > 0.0001 && (!owned || value !== this.written)) {
+          if (CD.dz.setVolume(value)) this.written = value;
+        }
+        if (gain === 1) this.written = null;
+      }
+    },
     modules: new Map(),
     tabs: new Map(),
     listeners: new Map(),
     pluginPermissions: new Map(),
     _cache: new Map(),
     _panelOpen: false,
-    _activeTab: "modules",
+    _activeTab: "audio",
     _searchQuery: "",
 
     log(...args) {
@@ -89,7 +133,12 @@
     /* ---------- Settings ---------- */
     _loadSettings() {
       try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        const raw = localStorage.getItem(STORAGE_KEY) || "{}";
+        if (raw !== this._settingsRaw) {
+          this._settings = JSON.parse(raw);
+          this._settingsRaw = raw;
+        }
+        return this._settings;
       } catch {
         return {};
       }
@@ -102,7 +151,7 @@
     },
 
     exportSettings() {
-      return this._loadSettings();
+      return structuredClone(this._loadSettings());
     },
 
     importSettings(obj) {
@@ -118,8 +167,7 @@
     },
 
     setSetting(key, value) {
-      const all = this._loadSettings();
-      all[key] = value;
+      const all = { ...this._loadSettings(), [key]: value };
       this._saveSettings(all);
       this.emit("setting:" + key, value);
     },
@@ -141,6 +189,54 @@
           this.log("event error", event, err);
         }
       }
+    },
+
+    every(ms, callback, visual = false) {
+      let next = 0;
+      return this.on("player:state", state => {
+        const now = Date.now();
+        if (now < next) return;
+        next = now + (visual && this._saving ? Math.max(ms, 3000) : ms);
+        callback(state);
+      });
+    },
+
+    _samplePlayer() {
+      const current = this.dz.state();
+      const last = this._lastState;
+      this._lastState = current;
+      if (current?.song?.id !== last?.song?.id) this.emit("player:track", current);
+      if (current?.playing !== last?.playing) this.emit("player:playing", current);
+      this.volume.batching = true;
+      try {
+        this.emit("player:state", current);
+      } finally {
+        this.volume.batching = false;
+        this.volume.apply("audio", this.volume.audio, current?.volume ?? null);
+      }
+    },
+
+    _startMonitoring() {
+      const observer = new MutationObserver(records => {
+        this.emit("dom:changes", records);
+        if (!this._layoutPending && records.some(record =>
+          [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 && node.namespaceURI !== "http://www.w3.org/2000/svg"))) {
+          this._layoutPending = true;
+          requestAnimationFrame(() => {
+            this._layoutPending = false;
+            this.emit("dom:layout");
+          });
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      this.every(2000, () => this.syncTheme(), true);
+      const poll = () => {
+        this._saving = document.hidden && this.getSetting("system:eco", true);
+        const fading = this.modules.get("audio")?.active && this.getSetting("audio:crossfadeSec", 0) > 0;
+        try { this._samplePlayer(); } catch (error) { this.diag("player", error); }
+        setTimeout(poll, fading ? 100 : this._saving ? 1000 : 250);
+      };
+      poll();
     },
 
     /* ---------- Styles ---------- */
@@ -428,13 +524,17 @@
         row.appendChild(left);
 
         const cur = this.getSetting(field.key, field.default);
+        const change = value => {
+          this.setSetting(field.key, value);
+          field.onChange?.(value);
+        };
 
         if (field.type === "toggle") {
           const lbl = document.createElement("label");
           lbl.className = "cd-switch";
           lbl.innerHTML = `<input type="checkbox" ${cur ? "checked" : ""}><span class="cd-slider"></span>`;
           lbl.querySelector("input").addEventListener("change", (e) => {
-            this.setSetting(field.key, e.target.checked);
+            change(e.target.checked);
           });
           row.appendChild(lbl);
         } else if (field.type === "range") {
@@ -454,7 +554,7 @@
             valSpan.textContent = `${input.value}${field.unit || ""}`;
           });
           input.addEventListener("change", () => {
-            this.setSetting(field.key, Number(input.value));
+            change(Number(input.value));
           });
           right.append(input, valSpan);
           row.appendChild(right);
@@ -469,7 +569,7 @@
             sel.appendChild(o);
           }
           sel.addEventListener("change", () => {
-            this.setSetting(field.key, sel.value);
+            change(sel.value);
           });
           row.appendChild(sel);
         } else if (field.type === "number") {
@@ -481,7 +581,7 @@
           input.value = String(cur ?? "");
           input.addEventListener("change", () => {
             const n = Number(input.value);
-            if (Number.isFinite(n)) this.setSetting(field.key, n);
+            if (Number.isFinite(n)) change(n);
           });
           row.appendChild(input);
         }
@@ -503,6 +603,13 @@
     },
 
     registerTab(id, { title, group = "Общие", order = 50, render }) {
+      for (const [section, entries] of Object.entries(TAB_LAYOUT)) {
+        const index = entries.findIndex(entry => entry[0] === id);
+        if (index < 0) continue;
+        const [, label, keywords = ""] = entries[index];
+        this.tabs.set(id, { id, title: label, group: section, order: index, keywords, render });
+        return;
+      }
       this.tabs.set(id, { id, title, group, order, render });
     },
 
@@ -533,6 +640,7 @@
         mod.active = true;
         this.diag(`setup ${mod.id} (${Date.now() - t0}ms)`);
       } catch (err) {
+        try { mod.teardown?.(this); } catch (cleanup) { this.diag("cleanup", cleanup); }
         this.log("Ошибка запуска модуля", mod.id, err);
       }
     },
@@ -588,20 +696,19 @@
             // Close Deezer's React profile popover cleanly via Escape + mousedown before opening our modal
             document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
             document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-            setTimeout(() => this.openPanel("modules"), 0);
+            setTimeout(() => this.openPanel(this._activeTab), 0);
           });
           menu.prepend(item);
         }
       };
 
-      const observer = new MutationObserver((mutations) => {
+      this.on("dom:changes", (mutations) => {
         for (const m of mutations) {
           for (const node of m.addedNodes) {
             tryInject(node);
           }
         }
       });
-      observer.observe(document.body, { childList: true, subtree: true });
     },
 
     /* ---------- Crafted Graphite Settings Window (unslop) ---------- */
@@ -775,31 +882,43 @@
         .cd-sidebar {
           background: var(--cd-sidebar);
           border-right: 1px solid var(--cd-line);
-          padding: 16px 12px;
+          padding: 14px 12px;
           overflow-y: auto;
           display: flex;
           flex-direction: column;
-          gap: 20px;
+          gap: 12px;
+        }
+        .cd-sidebar > div {
+          padding-top: 12px;
+          border-top: 1px solid var(--cd-line);
+        }
+        .cd-sidebar > div:first-child {
+          padding-top: 0;
+          border-top: none;
         }
         .cd-nav-group-title {
-          font-size: 12px;
-          font-weight: 500;
+          font-size: 11px;
+          font-weight: 700;
           line-height: 16px;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
           color: var(--cd-muted);
-          padding: 0 12px 8px;
+          opacity: 0.85;
+          padding: 0 10px 6px;
+          user-select: none;
         }
         .cd-nav-list { display: flex; flex-direction: column; gap: 2px; }
         .cd-nav-item {
           position: relative;
           width: 100%;
-          height: 36px;
+          min-height: 34px;
           display: flex;
           align-items: center;
           text-align: left;
           background: transparent;
-          border: none;
+          border: none !important;
           color: var(--cd-text-2);
-          padding: 0 12px;
+          padding: 0 12px 0 16px;
           border-radius: 8px;
           font-family: inherit;
           font-size: 14px;
@@ -817,11 +936,11 @@
           content: "";
           position: absolute;
           left: 0;
-          top: 8px;
-          bottom: 8px;
-          width: 2px;
-          border-radius: 0 2px 2px 0;
-          background: var(--cd-text);
+          top: 7px;
+          bottom: 7px;
+          width: 3px;
+          border-radius: 0 3px 3px 0;
+          background: var(--cd-accent, #a238ff);
         }
 
         .cd-content {
@@ -1059,40 +1178,79 @@
         });
         bd.querySelector("#cd-panel-close").addEventListener("click", () => this.closePanel());
         const searchInput = bd.querySelector("#cd-search-input");
-        searchInput.addEventListener("input", () => {
+        const onSearch = () => {
           this._searchQuery = searchInput.value.trim().toLowerCase();
           this.renderPanel();
-        });
+        };
+        searchInput.addEventListener("input", onSearch);
+        searchInput.addEventListener("search", onSearch);
+        bd.querySelector(".cd-search-wrap")?.addEventListener("click", () => searchInput.focus());
         document.body.appendChild(bd);
       }
 
       this.registerTab("modules", {
         title: "Модули",
-        group: "Общие",
-        order: 10,
+        group: "Система",
+        order: 30,
         render: (container) => {
           container.innerHTML = "";
+          const MOD_GROUP = {
+            audio: "Плеер",
+            lyrics: "Плеер",
+            "sleep-timer": "Плеер",
+            miniplayer: "Плеер",
+            "player-controls": "Плеер",
+            gestures: "Плеер",
+            queues: "Моя музыка",
+            reco: "Моя музыка",
+            stats: "Моя музыка",
+            "playlist-sort": "Моя музыка",
+            visuals: "Интерфейс и управление",
+            "menu-hide": "Интерфейс и управление",
+            "hide-promos": "Интерфейс и управление",
+            hotkeys: "Интерфейс и управление",
+            "discord-rpc": "Система",
+            system: "Система"
+          };
+          const order = ["Плеер", "Моя музыка", "Интерфейс и управление", "Система", "Плагины"];
+          const grouped = new Map();
           for (const mod of this.modules.values()) {
+            const g = MOD_GROUP[mod.id] || "Плагины";
+            if (!grouped.has(g)) grouped.set(g, []);
+            grouped.get(g).push(mod);
+          }
+
+          for (const gName of order) {
+            const list = grouped.get(gName);
+            if (!list?.length) continue;
             const card = document.createElement("div");
             card.className = "cd-card";
-            card.innerHTML = `
-              <div class="cd-row">
+            card.innerHTML = `<div class="cd-card-title">${gName}</div>`;
+            const schema = document.createElement("div");
+            schema.className = "cd-schema";
+
+            for (const mod of list) {
+              const row = document.createElement("div");
+              row.className = "cd-row cd-schema-row";
+              row.innerHTML = `
                 <div class="cd-field-copy">
-                  <div class="cd-card-title">${mod.title}</div>
-                  <div class="cd-muted" style="margin-top:4px">${mod.description || ""}</div>
+                  <div class="cd-field-label">${this.esc(mod.title)}</div>
+                  ${mod.description ? `<div class="cd-muted">${this.esc(mod.description)}</div>` : ""}
                 </div>
                 <label class="cd-switch">
                   <input type="checkbox" ${this.isEnabled(mod.id) ? "checked" : ""}>
                   <span class="cd-slider"></span>
                 </label>
-              </div>
-            `;
-            card.querySelector("input").addEventListener("change", (e) => {
-              this.setEnabled(mod.id, e.target.checked);
-            });
-            if (Array.isArray(mod.settingsSchema) && mod.settingsSchema.length && this.isEnabled(mod.id) && !mod.ownTab) {
-              this.renderSettingsSchema(card, mod.settingsSchema);
+              `;
+              row.querySelector("input").addEventListener("change", (e) => {
+                this.setEnabled(mod.id, e.target.checked);
+              });
+              schema.appendChild(row);
+              if (Array.isArray(mod.settingsSchema) && mod.settingsSchema.length && this.isEnabled(mod.id) && !mod.ownTab) {
+                this.renderSettingsSchema(schema, mod.settingsSchema);
+              }
             }
+            card.appendChild(schema);
             container.appendChild(card);
           }
         }
@@ -1111,8 +1269,11 @@
     },
 
     openPanel(tabId) {
+      this._searchQuery = "";
+      const input = document.getElementById("cd-search-input");
+      if (input) input.value = "";
       if (tabId && this.tabs.has(tabId)) this._activeTab = tabId;
-      else if (!this.tabs.has(this._activeTab)) this._activeTab = [...this.tabs.keys()][0] || "modules";
+      else if (!this.tabs.has(this._activeTab)) this._activeTab = "modules";
       this._panelOpen = true;
       document.getElementById("cd-panel-backdrop")?.classList.add("open");
       this.renderPanel();
@@ -1126,6 +1287,16 @@
     _renderSearchResults(bodyEl, q) {
       bodyEl.innerHTML = "";
       let found = 0;
+      for (const tab of this.tabs.values()) {
+        if (![tab.group, tab.title, tab.keywords].join(" ").toLowerCase().includes(q)) continue;
+        const link = document.createElement("button");
+        link.className = "cd-nav-item";
+        link.type = "button";
+        link.textContent = tab.group + " › " + tab.title;
+        link.onclick = () => this.openPanel(tab.id);
+        bodyEl.appendChild(link);
+        found++;
+      }
       for (const mod of this.modules.values()) {
         const hay = `${mod.title} ${mod.description || ""} ${(mod.settingsSchema || []).map((f) => `${f.label} ${f.hint || ""}`).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) continue;
@@ -1212,6 +1383,7 @@
       const bodyEl = document.getElementById("cd-panel-body");
       if (!sidebarEl || !titleEl || !bodyEl) return;
 
+      if (!this.tabs.has(this._activeTab)) this._activeTab = "modules";
       const groups = new Map();
       for (const tab of this.tabs.values()) {
         const g = tab.group || "Общие";
@@ -1242,11 +1414,7 @@
           btn.className = "cd-nav-item" + (!this._searchQuery && tab.id === this._activeTab ? " active" : "");
           btn.textContent = tab.title;
           btn.addEventListener("click", () => {
-            this._searchQuery = "";
-            const inp = document.getElementById("cd-search-input");
-            if (inp) inp.value = "";
-            this._activeTab = tab.id;
-            this.renderPanel();
+            this.openPanel(tab.id);
           });
           list.appendChild(btn);
         }
@@ -1263,7 +1431,15 @@
       const active = this.tabs.get(this._activeTab) || this.tabs.get("modules");
       if (active) {
         titleEl.textContent = active.title;
-        active.render(bodyEl);
+        const mount = document.createElement("div");
+        bodyEl.replaceChildren(mount);
+        bodyEl.parentElement.scrollTop = 0;
+        Promise.resolve().then(() => {
+          if (mount.isConnected) return active.render(mount);
+        }).catch(error => {
+          this.log("Ошибка вкладки", this._activeTab, error);
+          mount.textContent = "Не удалось загрузить вкладку. Откройте её ещё раз.";
+        });
       }
     },
 
@@ -1271,7 +1447,7 @@
       const start = () => {
         this._injectCoreUI();
         this.syncTheme();
-        setInterval(() => this.syncTheme(), 2000);
+        this._startMonitoring();
         for (const mod of this.modules.values()) {
           if (this.isEnabled(mod.id)) this._startModule(mod);
         }

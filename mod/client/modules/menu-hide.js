@@ -28,15 +28,16 @@
       });
 
       this._schedule();
-      this._observer = new MutationObserver(() => this._schedule());
-      this._observer.observe(document.body, { childList: true, subtree: true });
-      this._timer = setInterval(() => this._apply(), 2000);
+      this._observer = this._CD.on("dom:layout", () => this._schedule());
+
+      this._timer = CD.every(2000, st => this._apply(), true);
     },
 
     teardown(CD) {
-      clearInterval(this._timer);
+      this._timer?.();
       if (this._raf) cancelAnimationFrame(this._raf);
-      this._observer?.disconnect();
+      this._observer?.();
+      this._raf = 0;
       this._observer = null;
       document.querySelectorAll('[data-cd-menu-hidden="1"]').forEach((el) => el.removeAttribute("data-cd-menu-hidden"));
       CD.removeStyle("menu-hide-base");

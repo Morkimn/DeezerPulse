@@ -74,6 +74,7 @@
       blockedArtists = new Set(),
       discovery = 0.35,
       limit = 30,
+      artistLimit = Math.max(2, Math.ceil(limit / 10)),
       now = Date.now(),
       rnd = Math.random
     } = {}) {
@@ -92,8 +93,8 @@
         if (tHist && now - tHist.lastAt < recentWindowMs) continue;
 
         let score = Number(c.baseScore) || 1;
-        const isNovelArtist = !aHist || aHist.plays === 0;
-        const isNovelTrack = !tHist || tHist.plays === 0;
+        const isNovelArtist = !aHist;
+        const isNovelTrack = !tHist;
 
         if (isNovelArtist) {
           score += discovery * 1.4;
@@ -124,7 +125,7 @@
       // Diversity re-rank: avoid consecutive same artist and cap per-artist tracks
       const picked = [];
       const artistCounts = new Map();
-      const maxPerArtist = Math.max(2, Math.ceil(limit / 10));
+      const maxPerArtist = Math.max(1, Math.min(10, Number(artistLimit) || 3));
 
       while (picked.length < limit && pool.length > 0) {
         let chosenIdx = -1;
@@ -142,7 +143,10 @@
         }
 
         if (chosenIdx === -1) {
-          // Relax consecutive constraint only if pool has no other artists, keeping strict per-artist cap
+          chosenIdx = pool.findIndex(c => c.artistId !== lastArtist && (artistCounts.get(c.artistId) || 0) < maxPerArtist);
+        }
+        if (chosenIdx === -1) {
+          // No other artist remains below the cap.
           chosenIdx = pool.findIndex((c) => !c.artistId || (artistCounts.get(c.artistId) || 0) < maxPerArtist);
           if (chosenIdx === -1) break;
         }
@@ -243,21 +247,27 @@
         render: (el) => this._render(el)
       });
 
-      this._pollTimer = setInterval(() => this._trackTick(), 1000);
+      this._run = Symbol();
+      this._pollTimer = CD.every(1000, st => this._trackTick(st));
       this._onHide = () => this._flushActive("stop");
       window.addEventListener("pagehide", this._onHide);
     },
 
     teardown(CD) {
-      clearInterval(this._pollTimer);
+      this._run = null;
+      this._pollTimer?.();
       if (this._onHide) window.removeEventListener("pagehide", this._onHide);
       this._flushActive("stop");
       CD.tabs.delete("mixes");
     },
 
     _getBlocked() {
+      const tracks = new Set((this._CD.getSetting("reco:blockedTracks", []) || []).map(String));
+      for (const [id, until] of Object.entries(this._CD.getSetting("reco:snoozed", {}))) {
+        if (until > Date.now()) tracks.add(id);
+      }
       return {
-        tracks: new Set((this._CD.getSetting("reco:blockedTracks", []) || []).map(String)),
+        tracks,
         artists: new Set((this._CD.getSetting("reco:blockedArtists", []) || []).map(String)),
         artistNames: this._CD.getSetting("reco:blockedArtistNames", {}) || {}
       };
@@ -266,9 +276,29 @@
     _blockTrack(song) {
       if (!song?.id) return;
       const list = new Set((this._CD.getSetting("reco:blockedTracks", []) || []).map(String));
+      if (!list.has(String(song.id))) this._CD.setSetting("reco:lastBlock", { id: String(song.id), title: song.title });
       list.add(String(song.id));
       this._CD.setSetting("reco:blockedTracks", [...list]);
       this._CD.toast(`Трек «${song.title}» добавлен в «Не рекомендовать».`);
+      this._CD.renderPanel();
+    },
+
+    _undoBlock() {
+      const CD = this._CD;
+      const last = CD.getSetting("reco:lastBlock", null);
+      if (!last) return;
+      CD.setSetting("reco:blockedTracks", CD.getSetting("reco:blockedTracks", []).filter(id => String(id) !== last.id));
+      CD.setSetting("reco:lastBlock", null);
+      CD.toast("Локальная блокировка снята");
+      CD.renderPanel();
+    },
+
+    _snooze(song) {
+      const now = Date.now();
+      const items = Object.fromEntries(Object.entries(this._CD.getSetting("reco:snoozed", {})).filter(([, until]) => until > now));
+      items[song.id] = now + 30 * 86400000;
+      this._CD.setSetting("reco:snoozed", items);
+      this._CD.toast("Трек скрыт из миксов на 30 дней");
       this._CD.renderPanel();
     },
 
@@ -291,8 +321,8 @@
       this._CD.renderPanel();
     },
 
-    _trackTick() {
-      const st = this._CD.dz.state();
+    _trackTick(state) {
+      const st = state === undefined ? this._CD.dz.state() : state;
       if (!st?.song?.id) return;
       const s = st.song;
 
@@ -303,20 +333,23 @@
           startedAt: Date.now(),
           playedSec: 0
         };
-        // Optional global auto-skip for blocked tracks/artists across all playlists and Flow
-        if (st.playing && this._CD.getSetting("reco:autoSkipBlocked", false) === true) {
-          const blocked = this._getBlocked();
-          const now = Date.now();
-          if ((blocked.tracks.has(s.id) || (s.artistId && blocked.artists.has(s.artistId))) && now - (this._lastAutoSkipAt || 0) > 2500) {
-            this._lastAutoSkipAt = now;
-            this._CD.dz.raw()?.control?.nextSong?.();
-            this._CD.toast(`Пропущен заблокированный трек: ${s.title}`);
-          }
-        }
-        return;
       }
 
       if (st.playing) {
+        if (!this._activeTrack.checked && this._CD.getSetting("reco:autoSkipBlocked", false)) {
+          const blocked = this._getBlocked();
+          if (blocked.tracks.has(s.id) || blocked.artists.has(s.artistId)) {
+            const now = Date.now();
+            if (now - (this._lastAutoSkipAt || 0) < 2500) return;
+            this._lastAutoSkipAt = now;
+            if (this._CD.dz.next()) {
+              this._activeTrack.checked = true;
+              this._CD.toast("Пропущен заблокированный трек: " + s.title);
+            }
+            return;
+          }
+          this._activeTrack.checked = true;
+        }
         this._activeTrack.playedSec += 1;
         if (st.duration > 0) this._activeTrack.duration = st.duration;
       }
@@ -365,7 +398,8 @@
     },
 
     async generateMix(kind = "foryou") {
-      if (this._busy) return;
+      if (this._busy || !this.active) return;
+      const run = this._run;
       this._busy = true;
       this._CD.renderPanel();
 
@@ -460,10 +494,12 @@
         }
 
         const effectiveDiscovery = kind === "discovery" ? Math.max(0.75, discovery) : discovery;
+        if (!run || run !== this._run) return;
         const tracks = RecoEngine.rankCandidates(candidates, {
+          artistLimit: CD.getSetting("reco:artistLimit", 3),
           profile,
-          blockedTracks: blocked.tracks,
-          blockedArtists: blocked.artists,
+          blockedTracks: this._getBlocked().tracks,
+          blockedArtists: this._getBlocked().artists,
           discovery: effectiveDiscovery,
           limit: 30
         });
@@ -505,7 +541,7 @@
       topCard.innerHTML = `
         <div class="cd-row" style="margin-bottom:12px">
           <div>
-            <div class="cd-card-title">Персональные миксы</div>
+            <div class="cd-card-title">Моя волна 2.0</div>
             <div class="cd-muted" style="font-variant-numeric:tabular-nums">В журнале ${records.length} прослушиваний · ${profile.artists.size} артистов</div>
           </div>
           ${this._busy ? `<span class="cd-status"><span class="cd-dot live"></span>Сборка микса</span>` : ""}
@@ -535,6 +571,15 @@
       range.addEventListener("change", () => {
         CD.setSetting("reco:discovery", Number(range.value));
       });
+      CD.renderSettingsSchema(topCard, [{ key: "reco:artistLimit", type: "range", label: "Максимум треков одного артиста", min: 1, max: 10, step: 1, default: 3 }]);
+      const lastBlock = CD.getSetting("reco:lastBlock", null);
+      if (lastBlock) {
+        const undo = document.createElement("button");
+        undo.className = "cd-btn secondary";
+        undo.textContent = "Отменить локальный дизлайк · " + lastBlock.title;
+        undo.onclick = () => this._undoBlock();
+        topCard.appendChild(undo);
+      }
       el.appendChild(topCard);
 
       /* 2. Quick block current track / artist */
@@ -563,7 +608,7 @@
         const listCard = document.createElement("div");
         listCard.className = "cd-card";
         listCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:8px">Последний собранный микс (${this._lastMix.tracks.length} треков)</div>`;
-        for (const [idx, t] of this._lastMix.tracks.slice(0, 15).entries()) {
+        for (const [idx, t] of this._lastMix.tracks.entries()) {
           const row = document.createElement("div");
           row.className = "cd-row";
           row.style.padding = "6px 0";
@@ -578,6 +623,15 @@
           row.querySelector("button").addEventListener("click", () => {
             CD.dz.play(this._lastMix.tracks.map((x) => x.id), idx);
           });
+          const skips = profile.tracks.get(t.id)?.skips || 0;
+          row.querySelector(".cd-muted").textContent += " · Пропусков: " + skips;
+          const snooze = document.createElement("button");
+          snooze.className = "cd-btn secondary";
+          snooze.textContent = blocked.tracks.has(t.id) ? "Скрыт" : "Скрыть на 30 дней";
+          snooze.disabled = blocked.tracks.has(t.id);
+          snooze.onclick = () => this._snooze(t);
+          row.appendChild(snooze);
+          row.style.flexWrap = "wrap";
           listCard.appendChild(row);
         }
         el.appendChild(listCard);

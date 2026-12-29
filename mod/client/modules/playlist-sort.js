@@ -105,12 +105,13 @@
       document.body.appendChild(bar);
       this._bar = bar;
 
-      this._timer = setInterval(() => this._checkRoute(), 1000);
+      this._timer = CD.every(1000, st => this._checkRoute(), true);
       this._checkRoute();
     },
 
     teardown(CD) {
-      clearInterval(this._timer);
+      this._run = Symbol();
+      this._timer?.();
       this._bar?.remove();
       CD.removeStyle("playlist-sort");
     },
@@ -122,11 +123,23 @@
       if (this._bar) this._bar.classList.toggle("show", Boolean(id));
     },
 
+    async _tracks(id) {
+      const tracks = [];
+      const run = this._run;
+      for (;;) {
+        const page = await this._CD.net.json("https://api.deezer.com/playlist/" + id + "/tracks?limit=200&index=" + tracks.length, { ttl: 120000 });
+        if (run !== this._run || !Array.isArray(page?.data)) throw Error("Playlist unavailable");
+        if (!page.data.length && (tracks.length || page.total)) throw Error("Incomplete playlist");
+        tracks.push(...page.data);
+        if (!page.next && !(tracks.length < page.total)) return tracks;
+        if (!page.data.length || tracks.length >= 100000) throw Error("Invalid pagination");
+      }
+    },
+
     async _sortAndPlay(playlistId, mode) {
       const CD = this._CD;
       try {
-        const res = await CD.net.json(`https://api.deezer.com/playlist/${playlistId}/tracks?limit=200`, { ttl: 5 * 60 * 1000 });
-        const tracks = Array.isArray(res?.data) ? [...res.data] : [];
+        const tracks = await this._tracks(playlistId);
         if (!tracks.length) {
           CD.toast("Не удалось загрузить треки плейлиста (возможно, он приватный).");
           return;
@@ -164,8 +177,7 @@
     async _checkDuplicates(playlistId) {
       const CD = this._CD;
       try {
-        const res = await CD.net.json(`https://api.deezer.com/playlist/${playlistId}/tracks?limit=500`, { ttl: 2 * 60 * 1000 });
-        const tracks = Array.isArray(res?.data) ? res.data : [];
+        const tracks = await this._tracks(playlistId);
         if (!tracks.length) {
           CD.toast("Не удалось загрузить треки плейлиста (возможно, он приватный).");
           return;

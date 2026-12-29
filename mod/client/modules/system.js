@@ -9,6 +9,7 @@
 
     setup(CD) {
       this._CD = CD;
+      this._run = Symbol();
       if (CD.getSetting("system:preventSleep", false)) {
         CD.bridge("/power-save", { method: "POST", body: { enabled: true } });
       }
@@ -37,29 +38,37 @@
     },
 
     teardown(CD) {
+      this._run = null;
+      this._offUpdate?.();
       clearTimeout(this._bootUpdateTimer);
+      if (CD.getSetting("system:preventSleep", false)) CD.bridge("/power-save", { method: "POST", body: { enabled: false } });
       CD.tabs.delete("system");
       CD.tabs.delete("plugins-sec");
       CD.tabs.delete("updates");
     },
 
     async _checkUpdates() {
-      const res = await this._CD.bridge("/git-update-check", { method: "GET", timeoutMs: 20000 });
+      const res = await this._CD.bridge("/git-update-check", { method: "GET", timeoutMs: 48000 });
       if (res) this._lastUpdateCheck = { ...res, checkedAt: Date.now() };
       return res;
     },
 
-    async _applyUpdate() {
+    async _applyUpdate(restore = false, info = this._lastUpdateCheck) {
+      if (!this._run || this._applying) return false;
+      this._offUpdate?.();
+      this._applying = true;
       const CD = this._CD;
-      const res = await CD.bridge("/git-update-apply", { method: "POST", body: {}, timeoutMs: 30000 });
+      const res = await CD.bridge("/git-update-apply", { method: "POST", body: { target: info?.target, restore }, timeoutMs: 48000 });
+      this._applying = false;
       if (!res?.ok) {
         CD.toast(res?.error ? `Ошибка обновления: ${res.error}` : "Не удалось установить обновление");
         return false;
       }
+      if (restore) CD.setSetting("system:autoUpdate", false);
       if (res.mode === "relaunch") {
-        CD.toast("Обновление установлено — перезапуск Deezer...", 4000);
+        CD.toast("Запущена установка с перезапуском Deezer…", 4000);
       } else {
-        CD.toast("DeezerPulse обновлён — перезагрузка интерфейса...", 2500);
+        CD.toast(restore ? "Предыдущий интерфейс восстановлен" : "DeezerPulse обновлён — перезагрузка интерфейса...", 2500);
         setTimeout(() => location.reload(), 900);
       }
       return true;
@@ -67,11 +76,21 @@
 
     async _checkAndMaybeAutoUpdate() {
       const CD = this._CD;
+      const run = this._run;
       const info = await this._checkUpdates();
+      if (!run || run !== this._run || !CD.getSetting("system:checkUpdatesOnBoot", true)) return;
       if (!info?.ok || !info.hasUpdate) return;
       if (CD.getSetting("system:autoUpdate", true) !== false) {
-        CD.toast(`Найдено обновление DeezerPulse (+${info.behind}) — устанавливаю...`, 4000);
-        await this._applyUpdate();
+        CD.toast(`Найдено обновление DeezerPulse (+${info.behind}) — готово к установке`, 4000);
+        const current = CD.dz.state();
+        if (current?.playing && CD.getSetting("system:waitForTrack", true)) {
+          CD.toast("Установка после трека или при паузе");
+          this._offUpdate = CD.on("player:state", st => {
+            if (!st || (st.playing && st.song?.id === current.song?.id)) return;
+            this._offUpdate();
+            if (this._run === run && CD.getSetting("system:autoUpdate", true)) this._applyUpdate(false, info);
+          });
+        } else await this._applyUpdate(false, info);
       } else {
         CD.toast(`Доступно обновление DeezerPulse (+${info.behind}): «${info.latestMessage || info.remoteSha}»`, 6000);
       }
@@ -99,14 +118,14 @@
         if (!info) {
           statusCard.innerHTML = `
             <div class="cd-card-title" style="margin-bottom:6px">Мост обновлений недоступен</div>
-            <div class="cd-muted">Переустановите хук командой <kbd class="cd-kbd">.\install.ps1</kbd> и перезапустите Deezer</div>
+            <div class="cd-muted">Переустановите хук командой <kbd class="cd-kbd">.\\install.ps1</kbd> и перезапустите Deezer</div>
           `;
           return;
         }
         const badgeText = !info.ok
           ? "Ошибка проверки"
           : info.hasUpdate
-            ? `Доступно обновление (+${info.behind})`
+            ? info.behind ? `Доступно обновление (+${info.behind})` : "Повторить установку"
             : "Актуальная версия";
         const detail = !info.ok
           ? info.error || "Не удалось подключиться к Git-репозиторию"
@@ -117,7 +136,7 @@
         statusCard.innerHTML = `
           <div class="cd-row" style="margin-bottom:12px">
             <div class="cd-field-copy">
-              <div class="cd-card-title">DeezerPulse v${CD.esc(info.version || "2.0.0")}</div>
+              <div class="cd-card-title">DeezerPulse v${CD.esc(info.version || CD.version)}</div>
               <div class="cd-muted" style="margin-top:4px">${CD.esc(detail)}</div>
             </div>
             <span class="cd-status"><span class="cd-dot ${info.ok && !info.hasUpdate ? "live" : ""}"></span>${CD.esc(badgeText)}</span>
@@ -127,6 +146,13 @@
             ${info.hasUpdate ? `<button type="button" class="cd-btn" id="cd-upd-apply">Обновить сейчас</button>` : ""}
           </div>
         `;
+        if (info.canRestore) {
+          const restore = document.createElement("button");
+          restore.className = "cd-btn secondary";
+          restore.textContent = "Вернуть предыдущий интерфейс и отключить автообновление";
+          restore.onclick = () => this._applyUpdate(true);
+          statusCard.lastElementChild.appendChild(restore);
+        }
         statusCard.querySelector("#cd-upd-check")?.addEventListener("click", async () => {
           renderStatus(null, true);
           const fresh = await this._checkUpdates();
@@ -135,7 +161,7 @@
         statusCard.querySelector("#cd-upd-apply")?.addEventListener("click", async (e) => {
           e.currentTarget.disabled = true;
           e.currentTarget.textContent = "Обновление...";
-          const ok = await this._applyUpdate();
+          const ok = await this._applyUpdate(false, info);
           if (!ok) {
             const fresh = await this._checkUpdates();
             renderStatus(fresh, false);
@@ -155,6 +181,9 @@
           label: "Проверять обновления при запуске Deezer",
           hint: "Выполняет тихий git fetch при старте приложения",
           default: true
+        },
+        {
+          key: "system:waitForTrack", type: "toggle", label: "Устанавливать после трека или при паузе", default: true
         },
         {
           key: "system:autoUpdate",
@@ -244,35 +273,47 @@
       const powerSt = await CD.bridge("/power-save", { method: "GET" });
       el.innerHTML = "";
 
-      /* 0. PulseSync-style Electron System Options */
       const sysCard = document.createElement("div");
       sysCard.className = "cd-card";
       const preventOn = Boolean(powerSt?.enabled ?? CD.getSetting("system:preventSleep", false));
       const diagOn = Boolean(CD.getSetting("system:verboseDiag", false));
+      const ecoOn = CD.getSetting("system:eco", true) !== false;
       sysCard.innerHTML = `
-        <div class="cd-card-title" style="margin-bottom:10px">Поведение приложения и отладка</div>
-        <div class="cd-row" style="margin-bottom:12px">
-          <div class="cd-field-copy">
-            <div class="cd-field-label">Предотвращать отключение монитора</div>
-            <div class="cd-muted" style="font-size:12px">Пока окно Deezer открыто, экран не будет гаснуть от бездействия</div>
+        <div class="cd-card-title">Поведение приложения и отладка</div>
+        <div class="cd-schema">
+          <div class="cd-row cd-schema-row">
+            <div class="cd-field-copy">
+              <div class="cd-field-label">Экономия ресурсов в фоне</div>
+              <div class="cd-muted">Реже обновлять интерфейс и опрашивать плеер, когда Deezer свёрнут</div>
+            </div>
+            <label class="cd-switch"><input type="checkbox" id="cd-sys-eco" ${ecoOn ? "checked" : ""}><span class="cd-slider"></span></label>
           </div>
-          <label class="cd-switch"><input type="checkbox" id="cd-sys-nosleep" ${preventOn ? "checked" : ""} ${!powerSt ? "disabled" : ""}><span class="cd-slider"></span></label>
-        </div>
-        <div class="cd-row" style="margin-bottom:12px">
-          <div class="cd-field-copy">
-            <div class="cd-field-label">Подробная диагностика модулей</div>
-            <div class="cd-muted" style="font-size:12px">Выводит события и диагностику CleanDeezer в консоль DevTools</div>
+          <div class="cd-row cd-schema-row">
+            <div class="cd-field-copy">
+              <div class="cd-field-label">Предотвращать отключение монитора</div>
+              <div class="cd-muted">Пока окно Deezer открыто, экран не будет гаснуть от бездействия</div>
+            </div>
+            <label class="cd-switch"><input type="checkbox" id="cd-sys-nosleep" ${preventOn ? "checked" : ""} ${!powerSt ? "disabled" : ""}><span class="cd-slider"></span></label>
           </div>
-          <label class="cd-switch"><input type="checkbox" id="cd-sys-diag" ${diagOn ? "checked" : ""}><span class="cd-slider"></span></label>
-        </div>
-        <div class="cd-row">
-          <div class="cd-field-copy">
-            <div class="cd-field-label">Режим разработчика (DevTools)</div>
-            <div class="cd-muted" style="font-size:12px">Открывает отдельное окно Chromium DevTools для отладки и CSS-правок</div>
+          <div class="cd-row cd-schema-row">
+            <div class="cd-field-copy">
+              <div class="cd-field-label">Подробная диагностика модулей</div>
+              <div class="cd-muted">Выводит события и диагностику DeezerPulse в консоль DevTools</div>
+            </div>
+            <label class="cd-switch"><input type="checkbox" id="cd-sys-diag" ${diagOn ? "checked" : ""}><span class="cd-slider"></span></label>
           </div>
-          <button type="button" class="cd-btn secondary" id="cd-sys-devtools" ${!powerSt ? "disabled" : ""}>Открыть / закрыть</button>
+          <div class="cd-row cd-schema-row">
+            <div class="cd-field-copy">
+              <div class="cd-field-label">Режим разработчика (DevTools)</div>
+              <div class="cd-muted">Открывает отдельное окно Chromium DevTools для отладки и CSS-правок</div>
+            </div>
+            <button type="button" class="cd-btn secondary" id="cd-sys-devtools" ${!powerSt ? "disabled" : ""}>Открыть / закрыть</button>
+          </div>
         </div>
       `;
+      sysCard.querySelector("#cd-sys-eco").addEventListener("change", (e) => {
+        CD.setSetting("system:eco", e.target.checked);
+      });
       sysCard.querySelector("#cd-sys-nosleep").addEventListener("change", async (e) => {
         const want = e.target.checked;
         CD.setSetting("system:preventSleep", want);
@@ -295,25 +336,27 @@
       autoCard.className = "cd-card";
       if (!autostart) {
         autoCard.innerHTML = `
-          <div style="font-weight:700;margin-bottom:4px">Автозапуск Windows</div>
-          <div class="cd-muted">Локальный мост Electron недоступен (переустановите хук командой <code>npm.cmd run mod -- install</code>).</div>
+          <div class="cd-card-title" style="margin-bottom:4px">Автозапуск Windows</div>
+          <div class="cd-muted">Локальный мост Electron недоступен (переустановите хук командой <kbd class="cd-kbd">.\install.ps1</kbd>)</div>
         `;
       } else {
         autoCard.innerHTML = `
-          <div style="font-weight:700;margin-bottom:10px">Автозапуск Deezer при старте Windows</div>
-          <div class="cd-row" style="margin-bottom:10px">
-            <div>
-              <div style="font-size:13px;font-weight:600">Запускать Deezer при входе в систему</div>
-              <div class="cd-muted" style="font-size:11px">Используется реестр текущего пользователя (HKCU\\...\\Run), права администратора не требуются.</div>
+          <div class="cd-card-title">Автозапуск Deezer при старте Windows</div>
+          <div class="cd-schema">
+            <div class="cd-row cd-schema-row">
+              <div class="cd-field-copy">
+                <div class="cd-field-label">Запускать Deezer при входе в систему</div>
+                <div class="cd-muted">Используется реестр текущего пользователя (HKCU\\...\\Run), права администратора не требуются</div>
+              </div>
+              <label class="cd-switch"><input type="checkbox" id="cd-sys-auto" ${autostart.enabled ? "checked" : ""}><span class="cd-slider"></span></label>
             </div>
-            <label class="cd-switch"><input type="checkbox" id="cd-sys-auto" ${autostart.enabled ? "checked" : ""}><span class="cd-slider"></span></label>
-          </div>
-          <div class="cd-row">
-            <div>
-              <div style="font-size:13px;font-weight:600">Запускать в свёрнутом состоянии</div>
-              <div class="cd-muted" style="font-size:11px">Передаёт флаг <code>--cd-minimized</code> и автоматически сворачивает окно при старте.</div>
+            <div class="cd-row cd-schema-row">
+              <div class="cd-field-copy">
+                <div class="cd-field-label">Запускать в свёрнутом состоянии</div>
+                <div class="cd-muted">Передаёт флаг <kbd class="cd-kbd">--cd-minimized</kbd> и автоматически сворачивает окно при старте</div>
+              </div>
+              <label class="cd-switch"><input type="checkbox" id="cd-sys-min" ${autostart.minimized ? "checked" : ""}><span class="cd-slider"></span></label>
             </div>
-            <label class="cd-switch"><input type="checkbox" id="cd-sys-min" ${autostart.minimized ? "checked" : ""}><span class="cd-slider"></span></label>
           </div>
         `;
         const autoInp = autoCard.querySelector("#cd-sys-auto");
@@ -341,7 +384,7 @@
       const backupCard = document.createElement("div");
       backupCard.className = "cd-card";
       backupCard.innerHTML = `
-        <div style="font-weight:700;margin-bottom:8px">Резервная копия настроек CleanDeezer</div>
+        <div class="cd-card-title" style="margin-bottom:10px">Резервная копия настроек DeezerPulse</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           <button type="button" class="cd-btn secondary" id="cd-exp-btn">Экспортировать JSON</button>
           <button type="button" class="cd-btn secondary" id="cd-imp-btn">Импортировать JSON</button>

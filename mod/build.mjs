@@ -1,6 +1,9 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { publish, revision } from "./update.mjs";
+import { Script } from "node:vm";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const MOD_ROOT = __dirname;
@@ -16,6 +19,7 @@ const MODULE_ORDER = [
   "modules/hotkeys.js",
   "modules/audio.js",
   "modules/sleep-timer.js",
+  "modules/queues.js",
   "modules/gestures.js",
   "modules/visuals.js",
   "modules/playlist-sort.js",
@@ -56,12 +60,13 @@ async function loadFolderPlugins() {
   return loaded;
 }
 
-export async function buildBundle({ outPath = BUNDLE_PATH } = {}) {
+export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false } = {}) {
   const parts = [];
   parts.push(
 `// ==UserScript==
 // @name         CleanDeezer
-// @version      2.0.0
+// @version ${JSON.parse(await readFile(join(MOD_ROOT, "..", "package.json"), "utf8")).version}
+// @revision ${await revision()}
 // @description  Чистый модульный мод для Deezer Desktop (рекомендации, аудио, тексты, Discord RPC, площадка плагинов)
 // @match        https://www.deezer.com/*
 // @run-at       document-idle
@@ -99,11 +104,13 @@ export async function buildBundle({ outPath = BUNDLE_PATH } = {}) {
   parts.push(`\n  if (window.CleanDeezer && typeof window.CleanDeezer.boot === "function") {\n    window.CleanDeezer.boot();\n  }\n})();\n`);
 
   const bundle = parts.join("");
-  await mkdir(dirname(outPath), { recursive: true });
+  if (validateOnly) new Script(bundle);
+  const changed = !validateOnly && await publish(outPath, bundle);
   await mkdir(PLUGINS_DIR, { recursive: true });
-  await writeFile(outPath, bundle, "utf8");
+
   return {
     outPath,
+    changed,
     bytes: Buffer.byteLength(bundle, "utf8"),
     modules: MODULE_ORDER.length + folderPlugins.length,
     plugins: folderPlugins.length

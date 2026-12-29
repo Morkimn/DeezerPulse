@@ -1,0 +1,309 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { readdirSync, readFileSync } from "node:fs";
+
+function runtime(...names) {
+  const document = { querySelectorAll: () => [], getElementById: () => null };
+  const ctx = vm.createContext({ window: {}, document, console, clearTimeout, setTimeout, clearInterval, URL });
+  for (const file of ["core", ...names.map(name => "modules/" + name)]) {
+    vm.runInContext(readFileSync(new URL("../mod/client/" + file + ".js", import.meta.url), "utf8"), ctx);
+  }
+  const cd = ctx.window.CleanDeezer;
+  const settings = new Map();
+  const st = { song: { id: "1", gain: null }, volume: .8, duration: 180, playing: true, position: 15 };
+  cd.getSetting = (key, fallback) => settings.get(key) ?? fallback;
+  cd.setSetting = (key, value) => settings.set(key, value);
+  cd.dz.state = () => st;
+  cd.dz.setVolume = value => { st.volume = value; return true; };
+  cd.toast = cd.renderPanel = cd.removeStyle = cd.syncTheme = () => {};
+  const mod = name => cd.modules.get(name);
+  return { cd, st, mod, ctx };
+}
+
+test("sleep uses live volume, respects manual changes and restores on cancel", () => {
+  const { cd, st, mod } = runtime("sleep-timer");
+  const timer = mod("sleep-timer");
+  timer._CD = cd;
+  timer._startMinutes(15);
+  st.volume = .1;
+  timer._state.endAt = Date.now() + 59000;
+  timer._tick();
+  assert.ok(st.volume <= .1 && st.volume > .09);
+  st.volume = .05;
+  timer._tick();
+  timer._cancel();
+  assert.equal(st.volume, .05);
+});
+
+test("audio teardown preserves manual volume and normalization leaves zero silent", () => {
+  const { cd, st, mod } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  a._syncEq = a._ensureBadgeMounted = () => {};
+  a._tick();
+  st.volume = .2;
+  a._tick();
+  a.teardown(cd);
+  assert.equal(st.volume, .2);
+  cd.setSetting("audio:normalize", true);
+  st.volume = 0;
+  a._tick();
+  assert.equal(st.volume, 0);
+});
+
+test("dislike works without an initialized recommendation module", () => {
+  const { cd, mod } = runtime("player-controls", "reco");
+  const controls = mod("player-controls");
+  controls._CD = cd;
+  controls._findNativeDislike = () => null;
+  let next = 0;
+  cd.dz.next = () => next++;
+  controls._onDislike();
+  assert.equal(next, 1);
+  assert.equal(cd.getSetting("reco:blockedTracks"), undefined);
+});
+
+test("blocked track first observed on pause is skipped once when playing", () => {
+  const { cd, st, mod } = runtime("reco");
+  const reco = mod("reco");
+  reco._CD = cd;
+  cd.setSetting("reco:blockedTracks", ["1"]);
+  cd.setSetting("reco:autoSkipBlocked", true);
+  let next = 0;
+  cd.dz.next = () => ++next;
+  st.playing = false;
+  reco._trackTick();
+  st.playing = true;
+  reco._trackTick();
+  reco._trackTick();
+  assert.equal(next, 1);
+});
+
+test("skip-only history does not qualify as discovery", () => {
+  const { ctx } = runtime("reco");
+  const engine = vm.runInContext("RecoEngine", ctx);
+  const profile = engine.buildProfile([{ trackId: "1", outcome: "skip", at: Date.now() - 86400000 }]);
+  assert.equal(engine.rankCandidates([{ id: "1" }, { id: "2" }], { profile, rnd: () => .5 })[0].id, "2");
+});
+
+test("system teardown releases display lock and cancels pending update", async () => {
+  const { cd, mod } = runtime("system");
+  const calls = [];
+  cd.setSetting("system:preventSleep", true);
+  cd.bridge = async (path, opts) => { calls.push([path, opts.body?.enabled]); return { ok: true, hasUpdate: true }; };
+  const system = mod("system");
+  system.setup(cd);
+  const pending = system._checkAndMaybeAutoUpdate();
+  system.teardown(cd);
+  await pending;
+  assert.deepEqual(calls, [["/power-save", true], ["/git-update-check", undefined], ["/power-save", false]]);
+});
+
+test("playlist loader follows page offsets and rejects partial responses", async () => {
+  const { cd, mod } = runtime("playlist-sort");
+  const playlist = mod("playlist-sort");
+  playlist._CD = cd;
+  cd.net.json = async url => ({ total: 3, data: url.endsWith("index=0") ? [1, 2] : [3] });
+  assert.deepEqual([...await playlist._tracks("1")], [1, 2, 3]);
+  cd.net.json = async () => ({ total: 3, data: [] });
+  await assert.rejects(playlist._tracks("1"));
+});
+
+test("one player sample combines gain and sleep without overwriting manual mute", () => {
+  const { cd, st } = runtime();
+  let writes = 0;
+  cd.dz.setVolume = value => { st.volume = value; writes++; return true; };
+  cd.on("player:state", state => cd.volume.apply("audio", .5, state.volume));
+  cd.on("player:state", state => cd.volume.apply("sleep", .5, state.volume));
+  cd._samplePlayer();
+  assert.equal(writes, 1);
+  assert.equal(st.volume, .2);
+  cd._samplePlayer();
+  assert.equal(st.volume, .2);
+  st.volume = 0;
+  cd._samplePlayer();
+  assert.equal(st.volume, 0);
+});
+
+test("shared player events emit transitions once, listeners detach", () => {
+  const { cd, st } = runtime();
+  const events = [];
+  const off = cd.on("player:track", state => events.push(state.song.id));
+  cd.on("player:playing", state => events.push(state.playing));
+  cd.dz.state = () => ({ ...st });
+  cd._samplePlayer();
+  cd._samplePlayer();
+  st.playing = false;
+  cd._samplePlayer();
+  off();
+  st.song = { id: "2" };
+  cd._samplePlayer();
+  assert.deepEqual(events, ["1", true, false]);
+});
+
+test("power curve is applied only to audio and can be removed live", () => {
+  const { cd, ctx, mod } = runtime("audio");
+  class Media {
+    isConnected = true;
+    value = .5;
+    get volume() { return this.value; }
+    set volume(v) { this.value = v; }
+  }
+  ctx.HTMLMediaElement = Media;
+  const audio = new Media();
+  const video = new Media();
+  ctx.document.querySelectorAll = selector => selector === "audio" ? [audio] : [audio, video];
+  const a = mod("audio");
+  a._CD = cd;
+  a._installLogVolume();
+  assert.equal(audio.value, Math.pow(.5, 2.5));
+  assert.equal(video.value, .5);
+  assert.equal(audio.volume, .5);
+  cd.setSetting("audio:logVolumeExp", 1.5);
+  a._reapplyLogVolume();
+  assert.equal(audio.value, Math.pow(.5, 1.5));
+  cd.setSetting("audio:logVolume", false);
+  a._reapplyLogVolume();
+  assert.equal(audio.value, .5);
+  assert.equal(Object.hasOwn(audio, "volume"), false);
+});
+
+test("native buttons remain when transport controls are missing", () => {
+  const { mod } = runtime("player-controls");
+  const pc = mod("player-controls");
+  const native = { setAttribute: () => assert.fail("hidden"), closest: () => null };
+  pc._findNativeLike = () => native;
+  pc._findNativeDislike = pc._findTransportAnchors = () => null;
+  pc._mount();
+});
+
+test("RPC setup respects daemon publication preference", async () => {
+  const { cd, mod } = runtime("discord-rpc");
+  const rpc = mod("discord-rpc");
+  rpc._fetchStatus = async () => ({ enabled: false });
+  rpc._patch = rpc._serviceAction = () => assert.fail("changed RPC state");
+  cd._startModule(rpc);
+  await Promise.resolve();
+  assert.equal(rpc.active, true);
+});
+
+test("update waits for pause and runs once", async () => {
+  const { cd, st, mod } = runtime("system");
+  const system = mod("system");
+  system._CD = cd;
+  system._run = Symbol();
+  system._checkUpdates = async () => ({ ok: true, hasUpdate: true });
+  let calls = 0;
+  system._applyUpdate = () => calls++;
+  await system._checkAndMaybeAutoUpdate();
+  cd.emit("player:state", st);
+  assert.equal(calls, 0);
+  st.playing = false;
+  cd.emit("player:state", st);
+  cd.emit("player:state", st);
+  assert.equal(calls, 1);
+});
+
+test("local block undo and expiring snooze stay independent", () => {
+  const { cd, mod } = runtime("reco");
+  const reco = mod("reco");
+  reco._CD = cd;
+  reco._blockTrack({ id: "12", title: "Test" });
+  reco._snooze({ id: "15" });
+  reco._undoBlock();
+  assert.deepEqual([...reco._getBlocked().tracks], ["15"]);
+  cd.setSetting("reco:snoozed", { 15: Date.now() - 1 });
+  assert.equal(reco._getBlocked().tracks.size, 0);
+});
+
+test("queue keeps order, repeats and active index, rejects missing IDs", () => {
+  const { cd, mod } = runtime("queues");
+  const q = mod("queues");
+  q._CD = cd;
+  const list = [{ SNG_ID: 1 }, { id: 2 }, { SNG_ID: 1 }];
+  cd.dz.raw = () => ({ getTrackList: () => list, getIndexSong: () => 2 });
+  const result = q._capture("test");
+  assert.deepEqual([...result.ids], ["1", "2", "1"]);
+  assert.equal(result.index, 2);
+  list.push({});
+  assert.equal(q._capture("invalid"), null);
+});
+
+test("lyrics cache keys include search mode and support opt-out", async () => {
+  const { cd, ctx, mod } = runtime("lyrics");
+  const lyrics = mod("lyrics");
+  lyrics._CD = cd;
+  lyrics.active = true;
+  const storage = new Map();
+  ctx.localStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  let requests = 0;
+  lyrics._requestLyrics = async () => ({ plainLyrics: String(++requests) });
+  const song = { id: "1" };
+  await lyrics._fetchLrclib(song, "exact");
+  await lyrics._fetchLrclib(song, "exact");
+  await lyrics._fetchLrclib(song, "extended");
+  cd.setSetting("lyrics:cache", false);
+  await lyrics._fetchLrclib(song, "extended");
+  assert.equal(requests, 3);
+});
+
+test("timeline groups active days, excludes skips and filters dates", () => {
+  const { ctx } = runtime("stats");
+  const engine = vm.runInContext("StatsEngine", ctx);
+  const records = [1, 2, 3].map(day => ({ trackId: "1", playedSec: 60, at: new Date(2026, 0, day).getTime() }));
+  records.push({ ...records[2], outcome: "skip" });
+  assert.equal(engine.timeline(records, records[1].at, false).length, 2);
+  assert.equal(engine.timeline(records, 0, true)[0][1], 180);
+});
+
+test("settings invoke field callbacks after persisting the value", () => {
+  const { cd, ctx } = runtime();
+  let fire;
+  ctx.document.createElement = () => ({
+    appendChild() {}, append() {}, addEventListener(type, cb) {
+      if (type === "change") fire = value => cb({ target: { checked: value } });
+    },
+    querySelector: () => ctx.document.createElement()
+  });
+  let calls = 0;
+  cd.renderSettingsSchema(ctx.document.createElement(), [{
+    key: "test", type: "toggle", onChange(value) {
+      calls++;
+      assert.equal(cd.getSetting("test"), value);
+    }
+  }]);
+  fire(true);
+  assert.equal(calls, 1);
+});
+
+test("all built-in modules start and stop twice without leftover subscriptions", () => {
+  const names = readdirSync(new URL("../mod/client/modules/", import.meta.url)).filter(f => f.endsWith(".js")).map(f => f.slice(0, -3));
+  const { ctx, cd } = runtime(...names);
+  const errors = [];
+  cd.log = (...args) => errors.push(args.map(String).join(" "));
+  const listeners = new Set();
+  const events = { addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) };
+  function element() {
+    return { addEventListener() {}, remove() {}, appendChild() {}, querySelector: element, querySelectorAll: () => [],
+      style: {}, classList: { toggle() {}, remove() {} } };
+  }
+  Object.assign(ctx.document, events, { createElement: element, body: element(), documentElement: element(), querySelector: () => null });
+  Object.assign(ctx.window, events);
+  Object.assign(ctx, { requestAnimationFrame: () => 1, cancelAnimationFrame() {}, location: { pathname: "/" } });
+  cd.addStyle = () => {};
+  cd.setSetting("system:checkUpdatesOnBoot", false);
+  assert.equal(cd.modules.size, names.length);
+  for (let cycle = 0; cycle < 2; cycle++) {
+    for (const mod of cd.modules.values()) cd._startModule(mod);
+    assert.deepEqual(errors, []);
+    assert.ok([...cd.modules.values()].every(mod => mod.active));
+    cd.emit("dom:layout");
+    cd._samplePlayer();
+    for (const mod of cd.modules.values()) cd._stopModule(mod);
+    assert.deepEqual(errors, []);
+    assert.equal(cd.tabs.size, 0);
+    assert.equal(listeners.size, 0);
+    assert.ok([...cd.listeners.values()].every(set => !set.size));
+  }
+});

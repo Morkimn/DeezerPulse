@@ -55,6 +55,7 @@
     defaultEnabled: true,
     ownTab: true,
     settingsSchema: [
+      { key: "lyrics:cache", type: "toggle", label: "Локальный кэш текстов", hint: "До 50 результатов LRCLIB на 7 дней", default: true },
       {
         key: "lyrics:source",
         type: "select",
@@ -419,6 +420,15 @@
           card.className = "cd-card";
           card.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Поиск и отображение текстов</div><div class="cd-muted">Кнопка текстов расположена в нижней панели плеера слева от очереди (<kbd class="cd-kbd">Alt+L</kbd>)</div>`;
           CD.renderSettingsSchema(card, this.settingsSchema);
+          const clear = document.createElement("button");
+          clear.className = "cd-btn secondary";
+          clear.textContent = "Очистить кэш текстов";
+          clear.onclick = () => {
+            localStorage.removeItem("cd:lyrics:v1");
+            for (const key of CD._cache.keys()) if (key.includes("lrclib.net")) CD._cache.delete(key);
+            CD.toast("Кэш текстов очищен");
+          };
+          card.appendChild(clear);
           el.appendChild(card);
         }
       });
@@ -507,8 +517,7 @@
       this._overlay = overlay;
 
       this._injectPlayerButton();
-      this._btnObserver = new MutationObserver(() => this._injectPlayerButton());
-      this._btnObserver.observe(document.body, { childList: true, subtree: true });
+      this._btnObserver = this._CD.on("dom:layout", () => this._injectPlayerButton());
 
       this._offToggle = CD.on("lyrics:toggle", () => this.toggle());
       this._onKey = (e) => {
@@ -520,12 +529,13 @@
         }
       };
       document.addEventListener("keydown", this._onKey);
-      this._timer = setInterval(() => this._tick(), 300);
+      this._timer = CD.every(250, st => this._tick(false, st));
     },
 
     teardown(CD) {
-      clearInterval(this._timer);
-      this._btnObserver?.disconnect();
+      this._timer?.();
+      this._btnObserver?.();
+      this._buttonItem?.remove();
       document.getElementById("cd-player-lyrics-btn")?.remove();
       this._offToggle?.();
       if (this._onKey) document.removeEventListener("keydown", this._onKey);
@@ -534,6 +544,12 @@
       CD._lyricsOpen = false;
       CD.syncTheme?.();
       this._overlay?.remove();
+      this._open = false;
+      this._trackId = "";
+      this._lines = [];
+      this._rawLrc = "";
+      this._currentSong = null;
+      this._request = null;
       CD.removeStyle("lyrics");
       CD.tabs.delete("lyrics");
     },
@@ -592,6 +608,7 @@
       if (container.tagName === "UL" || container.tagName === "OL") {
         const li = document.createElement("li");
         li.style.cssText = "display:inline-flex;align-items:center;list-style:none;";
+        this._buttonItem = li;
         li.appendChild(btn);
         container.insertBefore(li, refChild);
       } else {
@@ -683,6 +700,29 @@
     },
 
     async _fetchLrclib(song, mode) {
+      if (!this._CD.getSetting("lyrics:cache", true) || !song.id) return this._requestLyrics(song, mode);
+      const key = song.id + ":" + mode;
+      const read = () => {
+        try {
+          const rows = JSON.parse(localStorage.getItem("cd:lyrics:v1") || "[]");
+          return rows.filter(row => row.at > Date.now() - 7 * 86400000);
+        } catch { return []; }
+      };
+      const hit = read().find(row => row.key === key);
+      if (hit) return hit;
+      const data = await this._requestLyrics(song, mode);
+      if (this.active && this._CD.getSetting("lyrics:cache", true) && (data?.syncedLyrics || data?.plainLyrics)) {
+        const row = { key, at: Date.now(), syncedLyrics: data.syncedLyrics, plainLyrics: data.plainLyrics };
+        const rows = [row, ...read().filter(item => item.key !== key)].slice(0, 50);
+        while (rows.length) {
+          try { localStorage.setItem("cd:lyrics:v1", JSON.stringify(rows)); break; }
+          catch { rows.pop(); }
+        }
+      }
+      return data;
+    },
+
+    async _requestLyrics(song, mode) {
       const params = new URLSearchParams({
         track_name: song.title,
         artist_name: song.artist
@@ -716,6 +756,7 @@
     },
 
     async _loadTrack(song) {
+      const request = this._request = Symbol();
       this._trackId = song.id;
       this._currentSong = song;
       this._rawLrc = "";
@@ -750,7 +791,7 @@
         data = (await this._fetchLrclib(song, mode)) || this._tryDeezerDomLyrics();
       }
 
-      if (this._trackId !== song.id) return;
+      if (this._request !== request || this._trackId !== song.id) return;
 
       if (data?.syncedLyrics) {
         this._rawLrc = data.syncedLyrics;
@@ -783,11 +824,16 @@
       }
     },
 
-    _tick(force = false) {
-      const pipWin = this._CD.modules.get("miniplayer")?._pipWin;
-      const pipOpen = Boolean(pipWin && !pipWin.closed);
+    currentLine(trackId, position) {
+      if (!this.active || trackId !== this._trackId) return "";
+      const time = position + this._getOffset() + 0.25;
+      return this._lines.findLast(line => line.time <= time)?.text || "";
+    },
+
+    _tick(force = false, state) {
+      const pipOpen = this._CD.modules.get("miniplayer")?.isOpen?.();
       if (!this._open && !pipOpen) return;
-      const st = this._CD.dz.state();
+      const st = state === undefined ? this._CD.dz.state() : state;
       if (!st?.song?.id) return;
       if (st.song.id !== this._trackId || (force && !this._lines.length && !this._rawLrc)) {
         this._loadTrack(st.song);

@@ -40,8 +40,8 @@
 
     setup(CD) {
       this._CD = CD;
-      this._patch({ enabled: true }).then((ok) => {
-        if (!ok && CD.getSetting("rpc:autoStartWithDeezer", false)) {
+      this._fetchStatus().then((ok) => {
+        if (this.active && !ok && CD.getSetting("rpc:autoStartWithDeezer", false)) {
           this._serviceAction("start");
         }
       });
@@ -89,25 +89,33 @@
 
       const top = document.createElement("div");
       top.className = "cd-card";
-      const badgeText = st.discordConnected ? "Подключено к Discord" : "Ожидание Discord";
+      const badgeText = !st.enabled ? "Публикация выключена"
+        : st.discordConnected ? "Подключено к Discord"
+        : st.mediaStatus === "Absent" ? "Ожидание трека в Deezer" : "Ожидание Discord";
       const trackInfo = st.track?.title ? `${st.track.artist ? st.track.artist + " — " : ""}${st.track.title}` : "Ничего не играет";
+      const diagText = !st.enabled
+        ? "Публикация выключена"
+        : st.lastError
+          ? "Ошибка отправки: " + st.lastError
+          : st.lastAck
+            ? "Последнее подтверждение Discord: " + new Date(st.lastAck).toLocaleTimeString() + (st.published ? " · статус отправлен" : " · статус снят")
+            : "Пока нет подтверждения отправки";
+
       top.innerHTML = `
         <div class="cd-row">
           <div class="cd-field-copy">
             <div class="cd-card-title">Статус сервиса</div>
             <div class="cd-muted" style="margin-top:4px">${this._CD.esc(trackInfo)}</div>
+            <div class="cd-muted" style="margin-top:2px;font-size:12px">${this._CD.esc(diagText)}</div>
           </div>
-          <span class="cd-status"><span class="cd-dot ${st.discordConnected ? "live" : ""}"></span>${badgeText}</span>
+          <span class="cd-status"><span class="cd-dot ${st.discordConnected ? "live" : ""}"></span>${this._CD.esc(badgeText)}</span>
         </div>
-        ${
-          bridgeOk
-            ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--cd-line)">
-                <button type="button" class="cd-btn secondary" id="cd-rpc-restart">Перезапустить</button>
-                <button type="button" class="cd-btn secondary" id="cd-rpc-stop">Остановить</button>
-              </div>`
-            : ""
-        }
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--cd-line)">
+          <button type="button" class="cd-btn secondary" id="cd-rpc-refresh">Обновить статус</button>
+          ${bridgeOk ? '<button type="button" class="cd-btn secondary" id="cd-rpc-restart">Перезапустить</button><button type="button" class="cd-btn secondary" id="cd-rpc-stop">Остановить</button>' : ""}
+        </div>
       `;
+      top.querySelector("#cd-rpc-refresh")?.addEventListener("click", () => this._render(el));
       top.querySelector("#cd-rpc-restart")?.addEventListener("click", async (e) => {
         e.currentTarget.disabled = true;
         e.currentTarget.textContent = "Перезапуск...";
@@ -123,33 +131,33 @@
       });
       el.appendChild(top);
 
-      const form = document.createElement("div");
-      form.className = "cd-card";
-      form.style.display = "flex";
-      form.style.flexDirection = "column";
-      form.style.gap = "10px";
-
-      const addToggle = (label, hint, checked, key) => {
+      const addToggle = (target, label, hint, checked, key) => {
         const row = document.createElement("div");
-        row.className = "cd-row";
+        row.className = "cd-row cd-schema-row";
         row.innerHTML = `
-          <div>
-            <div style="font-size:13px;font-weight:600">${label}</div>
-            ${hint ? `<div class="cd-muted" style="font-size:11px">${hint}</div>` : ""}
+          <div class="cd-field-copy">
+            <div class="cd-field-label">${label}</div>
+            ${hint ? `<div class="cd-muted">${hint}</div>` : ""}
           </div>
           <label class="cd-switch"><input type="checkbox" ${checked ? "checked" : ""}><span class="cd-slider"></span></label>
         `;
         row.querySelector("input").addEventListener("change", async (e) => {
           const ok = await this._patch({ [key]: e.target.checked });
           this._CD.toast(ok ? "Настройка Discord RPC сохранена" : "Сервис Discord RPC недоступен");
+          if (key === "enabled") this._render(el);
         });
-        form.appendChild(row);
+        target.appendChild(row);
       };
 
-      const addSelect = (label, value, options, key) => {
+      const addSelect = (target, label, hint, value, options, key) => {
         const row = document.createElement("div");
-        row.className = "cd-row";
-        row.innerHTML = `<div style="font-size:13px;font-weight:600">${label}</div>`;
+        row.className = "cd-row cd-schema-row";
+        row.innerHTML = `
+          <div class="cd-field-copy">
+            <div class="cd-field-label">${label}</div>
+            ${hint ? `<div class="cd-muted">${hint}</div>` : ""}
+          </div>
+        `;
         const sel = document.createElement("select");
         sel.className = "cd-input";
         for (const opt of options) {
@@ -164,22 +172,21 @@
           this._CD.toast(ok ? "Настройка Discord RPC сохранена" : "Сервис Discord RPC недоступен");
         });
         row.appendChild(sel);
-        form.appendChild(row);
+        target.appendChild(row);
       };
 
-      const addNumber = (label, hint, value, min, max, key, multiplier = 1) => {
+      const addNumber = (target, label, hint, value, min, max, key, multiplier = 1) => {
         const row = document.createElement("div");
-        row.className = "cd-row";
+        row.className = "cd-row cd-schema-row";
         row.innerHTML = `
-          <div>
-            <div style="font-size:13px;font-weight:600">${label}</div>
-            ${hint ? `<div class="cd-muted" style="font-size:11px">${hint}</div>` : ""}
+          <div class="cd-field-copy">
+            <div class="cd-field-label">${label}</div>
+            ${hint ? `<div class="cd-muted">${hint}</div>` : ""}
           </div>
         `;
         const input = document.createElement("input");
         input.type = "number";
-        input.className = "cd-input";
-        input.style.width = "88px";
+        input.className = "cd-input cd-num-input";
         input.min = String(min);
         input.max = String(max);
         input.value = String(Math.round(value / multiplier));
@@ -190,12 +197,19 @@
           this._CD.toast(ok ? "Настройка Discord RPC сохранена" : "Сервис Discord RPC недоступен");
         });
         row.appendChild(input);
-        form.appendChild(row);
+        target.appendChild(row);
       };
 
-      addToggle("Включить Discord RPC", "Передавать статус прослушивания в настольный Discord", st.enabled, "enabled");
+      const displayCard = document.createElement("div");
+      displayCard.className = "cd-card";
+      displayCard.innerHTML = `<div class="cd-card-title">Отображение статуса</div>`;
+      const displayList = document.createElement("div");
+      displayList.className = "cd-schema";
+      addToggle(displayList, "Включить Discord RPC", "Передавать статус прослушивания в настольный Discord", st.enabled, "enabled");
       addSelect(
+        displayList,
         "Отображение под никнеймом",
+        "",
         st.statusDisplay || "artist",
         [
           { value: "artist", label: "Артист (Слушает Исполнителя)" },
@@ -205,7 +219,9 @@
         "statusDisplay"
       );
       addSelect(
+        displayList,
         "Локализация статуса",
+        "",
         st.locale || "ru",
         [
           { value: "ru", label: "Русский" },
@@ -213,20 +229,28 @@
         ],
         "locale"
       );
-      addToggle("Отображать альбом", "Подпись альбома при наведении на обложку", st.showAlbum !== false, "showAlbum");
-      addToggle("Отображать версию трека", "Добавлять (Remix), (Live), (Remastered) к названию", st.showVersion !== false, "showVersion");
-      addToggle("Маленькая иконка паузы/воспроизведения", "Значок play/pause в углу обложки", st.showSmallIcon !== false, "showSmallIcon");
-      addToggle("Отображать кнопки-ссылки", "Кнопка «Слушать в Deezer» в профиле", st.showButtons !== false, "showButtons");
-      addNumber("Таймер бездействия на паузе (мин)", "По умолчанию 15 мин; 0 — скрывать сразу при паузе", st.pauseTimeout ?? 900, 0, 1440, "pauseTimeout", 60);
-      addNumber("Интервал переподключения к Discord (сек)", "По умолчанию 30 сек; 0 — отключить автопереподключение", st.reconnectSec ?? 30, 0, 3600, "reconnectSec", 1);
+      addToggle(displayList, "Отображать альбом", "Подпись альбома при наведении на обложку", st.showAlbum !== false, "showAlbum");
+      addToggle(displayList, "Отображать версию трека", "Добавлять (Remix), (Live), (Remastered) к названию", st.showVersion !== false, "showVersion");
+      addToggle(displayList, "Маленькая иконка паузы/воспроизведения", "Значок play/pause в углу обложки", st.showSmallIcon !== false, "showSmallIcon");
+      addToggle(displayList, "Отображать кнопки-ссылки", "Кнопка «Слушать в Deezer» в профиле", st.showButtons !== false, "showButtons");
+      displayCard.appendChild(displayList);
+      el.appendChild(displayCard);
+
+      const connCard = document.createElement("div");
+      connCard.className = "cd-card";
+      connCard.innerHTML = `<div class="cd-card-title">Таймеры и подключение</div>`;
+      const connList = document.createElement("div");
+      connList.className = "cd-schema";
+      addNumber(connList, "Таймер бездействия на паузе (мин)", "По умолчанию 15 мин; 0 — скрывать сразу при паузе", st.pauseTimeout ?? 900, 0, 1440, "pauseTimeout", 60);
+      addNumber(connList, "Интервал переподключения к Discord (сек)", "По умолчанию 30 сек; 0 — отключить автопереподключение", st.reconnectSec ?? 30, 0, 3600, "reconnectSec", 1);
 
       if (bridgeOk) {
         const autoRow = document.createElement("div");
-        autoRow.className = "cd-row";
+        autoRow.className = "cd-row cd-schema-row";
         autoRow.innerHTML = `
-          <div>
-            <div style="font-size:13px;font-weight:600">Запускать сервис автоматически с Deezer</div>
-            <div class="cd-muted" style="font-size:11px">Если демон Discord RPC выключен при старте Deezer, мод запустит его сам</div>
+          <div class="cd-field-copy">
+            <div class="cd-field-label">Запускать сервис автоматически с Deezer</div>
+            <div class="cd-muted">Если демон Discord RPC выключен при старте Deezer, мод запустит его сам</div>
           </div>
           <label class="cd-switch"><input type="checkbox" ${this._CD.getSetting("rpc:autoStartWithDeezer", false) ? "checked" : ""}><span class="cd-slider"></span></label>
         `;
@@ -234,9 +258,10 @@
           this._CD.setSetting("rpc:autoStartWithDeezer", e.target.checked);
           this._CD.toast(e.target.checked ? "Автозапуск RPC с Deezer включён" : "Автозапуск RPC с Deezer выключен");
         });
-        form.appendChild(autoRow);
+        connList.appendChild(autoRow);
       }
 
-      el.appendChild(form);
+      connCard.appendChild(connList);
+      el.appendChild(connCard);
     }
   });

@@ -2,7 +2,7 @@
 
 A lightweight client mod + Discord Rich Presence for the official Deezer Desktop app on Windows.
 
-I built this because I wanted a few quality-of-life fixes (proper volume curve, graphic EQ, synced lyrics, cleaner UI, Discord RPC) without replacing `app.asar` with random prebuilt binaries or running huge obfuscated scripts. Everything is plain JS, local-only, and easy to inspect.
+I built this because I wanted a few quality-of-life fixes (proper volume curve, graphic EQ, synced lyrics, cleaner UI, Discord RPC) without replacing `app.asar` with random prebuilt binaries or running huge obfuscated scripts. The code is plain JavaScript. Settings and listening history stay on your computer.
 
 ## Screenshots
 
@@ -15,7 +15,7 @@ I built this because I wanted a few quality-of-life fixes (proper volume curve, 
 ## What's inside
 
 - **Audio & volume**
-  - Logarithmic volume curve (fixes the annoying linear slider where all the quiet range is crammed at the bottom).
+  - Adjustable volume curve (default `x^2.5`). Save your EQ, volume curve, normalization and fade settings together for headphones or speakers.
   - 10-band Web Audio graphic equalizer with presets, live curve, and quick controls inside Deezer's audio quality popup.
   - Crossfade with equal-power smoothing, loudness normalization (`GAIN` / LUFS), and a codec badge (`FLAC`, `MP3 320`, `MP3 128`) in the player bar.
 - **Lyrics & mini-player**
@@ -33,6 +33,15 @@ I built this because I wanted a few quality-of-life fixes (proper volume curve, 
 - **System & plugins**
   - Windows autostart (optional minimized launch), prevent display sleep, DevTools toggle, JSON settings backup/restore, built-in Git auto-updater tab, and a `mod/plugins/` folder for your own small plugins.
 
+## New in 2.3
+
+- Save the current queue, including repeats and the active track. Restore it from the start of that track or append the songs to another queue.
+- Set an artist limit for My Wave, see why a track was picked, or hide it for 30 days. Undo removes the last local track block. It cannot reverse feedback sent to Deezer.
+- Check daily or monthly listening time and recent plays. History is collected while My Wave is enabled.
+- Cache up to 50 LRCLIB results locally for seven days. The lyrics tab lets you clear the cache.
+- Adjust the settings panel's accent, spacing, opacity and corners. Background mode reduces polling when the window is hidden.
+- Check the last Discord acknowledgement in the RPC tab. Restart an older daemon once to load the new diagnostics.
+
 ## Install (Windows)
 
 Requires **Node.js 22+** (`winget install OpenJS.NodeJS.LTS`) and **Deezer Desktop**.
@@ -47,7 +56,9 @@ Open Deezer, click your profile picture, and hit **Настройки мода**
 
 ## Update / Uninstall
 
-Updates are checked automatically on launch from the **Updates** tab, or you can update manually:
+The **Updates** tab checks `origin/main` on startup. By default, automatic installation waits for playback to pause or the track to change. Install from a clean Git checkout on the main branch. A change to the Electron hook requires a restart.
+
+If a build fails, the current bundle stays in place. Retry from the Updates tab. Restoring the previous interface turns automatic updates off and leaves Git, the Electron hook and the RPC service unchanged. You can also update manually.
 
 ```powershell
 .\install.ps1 -Update
@@ -62,7 +73,7 @@ To remove the mod and restore the clean `app.asar`:
 ## Notes on safety
 
 - Doesn't touch cookies, auth headers, or ARL tokens (`credentials: "omit"` on all external requests).
-- Outgoing requests are restricted to `api.deezer.com`, `lrclib.net`, `listenbrainz.org`, and `127.0.0.1`.
+- The built-in JSON fetch helper allows `api.deezer.com`, `lrclib.net`, `listenbrainz.org`, and `127.0.0.1`.
 - The local Electron bridge uses a random per-session token (`X-CD-Token`) and only accepts requests from `deezer.com`.
 - A backup of your original `app.asar` is saved as `app.asar.cd-backup` on first install.
 

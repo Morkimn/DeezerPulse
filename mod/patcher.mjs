@@ -1,4 +1,4 @@
-import { access, copyFile, mkdir, writeFile } from "node:fs/promises";
+import { readFile, rm, access, copyFile, mkdir, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { execFile, spawn } from "node:child_process";
@@ -14,6 +14,8 @@ import {
   writePatchedAsar
 } from "./asar.mjs";
 import { BUNDLE_PATH, PLUGINS_DIR, buildBundle } from "./build.mjs";
+
+import { advance, check, publish } from "./update.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -121,15 +123,12 @@ async function main() {
   }
 
   if (args.command === "update") {
-    const repoRoot = resolve(dirname(BUNDLE_PATH), "..", "..");
-    try {
-      const { stdout, stderr } = await execFileAsync("git", ["pull", "--ff-only"], { cwd: repoRoot });
-      if (stdout.trim()) console.log(stdout.trim());
-      if (stderr.trim()) console.log(stderr.trim());
-    } catch (err) {
-      throw new Error(`Не удалось обновить через git pull: ${err.stderr || err.message}`);
-    }
-    args.command = "install";
+    const info = await check();
+    if (!info.ok) throw Error(info.error);
+    await advance(info.target);
+    const { stdout } = await execFileAsync(process.execPath, [process.argv[1], "install", ...(args.deezer ? ["--deezer", args.deezer] : [])]);
+    console.log(stdout.trim());
+    return;
   }
 
   const deezerExe = await findDeezerExe(args.deezer);
@@ -176,7 +175,7 @@ async function main() {
         "В app.asar всё ещё установлен Better Deezer. Сначала удалите Better Deezer, чтобы не было конфликта."
       );
     }
-    const built = await buildBundle();
+    await buildBundle({ validateOnly: true });
     const stopped = await stopDeezerIfRunning();
     if (!hasCd && !(await fileExists(backupPath))) {
       await copyFile(asarPath, backupPath);
@@ -184,7 +183,16 @@ async function main() {
     }
     const cleanSource = stripCleanDeezerHook(mainSource).source;
     const hook = buildHookSnippet(BUNDLE_PATH, PLUGINS_DIR, process.execPath);
-    await writePatchedAsar(asarPath, asar, cleanSource + hook);
+    const existing = await fileExists(BUNDLE_PATH);
+    const built = await buildBundle();
+    try {
+      await writePatchedAsar(asarPath, asar, cleanSource + hook);
+    } catch (error) {
+      if (!built.changed) throw error;
+      if (existing) await publish(BUNDLE_PATH, await readFile(BUNDLE_PATH + ".previous", "utf8"), false);
+      else await rm(BUNDLE_PATH, { force: true });
+      throw error;
+    }
     console.log(`DeezerPulse установлен (${built.modules} модулей, ${(built.bytes / 1024).toFixed(1)} КБ).`);
     console.log(`Папка доп. плагинов: ${PLUGINS_DIR}`);
     if (args.relaunch) {

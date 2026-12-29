@@ -40,8 +40,8 @@
       );
 
       this._mountButton();
-      this._observer = new MutationObserver(() => this._mountButton());
-      this._observer.observe(document.body, { childList: true, subtree: true });
+      this._observer = this._CD.on("dom:layout", () => this._mountButton());
+
 
       this._onKey = (e) => {
         if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyP") {
@@ -50,12 +50,12 @@
         }
       };
       document.addEventListener("keydown", this._onKey);
-      this._timer = setInterval(() => this._sync(), 500);
+      this._timer = CD.every(500, st => this._sync(st));
     },
 
     teardown(CD) {
-      clearInterval(this._timer);
-      this._observer?.disconnect();
+      this._timer?.();
+      this._observer?.();
       if (this._onKey) document.removeEventListener("keydown", this._onKey);
       this._close();
       document.getElementById("cd-player-pip-btn")?.closest("li[data-cd-pip-wrap]")?.remove();
@@ -205,10 +205,12 @@
       }
     },
 
-    _sync() {
+    isOpen() { return Boolean(this._pipWin && !this._pipWin.closed); },
+
+    _sync(state) {
       const win = this._pipWin;
       if (!win || win.closed) return;
-      const st = this._CD.dz.state();
+      const st = state === undefined ? this._CD.dz.state() : state;
       const coverEl = win.document.getElementById("p-cover");
       const titleEl = win.document.getElementById("p-title");
       const artistEl = win.document.getElementById("p-artist");
@@ -233,14 +235,7 @@
 
       if (lyricEl) {
         const lyrMod = this._CD.modules.get("lyrics");
-        let lineText = "";
-        if (lyrMod?._trackId === st.song.id && Array.isArray(lyrMod._lines) && lyrMod._lines.length) {
-          const effPos = st.position + (typeof lyrMod._getOffset === "function" ? lyrMod._getOffset() : 0) + 0.25;
-          for (let i = 0; i < lyrMod._lines.length; i++) {
-            if (effPos >= lyrMod._lines[i].time) lineText = lyrMod._lines[i].text;
-            else break;
-          }
-        }
+        const lineText = lyrMod?.currentLine?.(st.song.id, st.position) || "";
         lyricEl.textContent = lineText;
       }
     }

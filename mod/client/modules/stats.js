@@ -1,5 +1,18 @@
   /* ---------- Pure Statistics Aggregator (testable in Node) ---------- */
   const StatsEngine = {
+    timeline(records, sinceMs, monthly) {
+      const buckets = new Map();
+      for (const row of records) {
+        if (!row?.trackId || row.outcome === "skip" || !row.at || row.at < sinceMs) continue;
+        const date = new Date(row.at);
+        const key = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0")];
+        if (!monthly) key.push(String(date.getDate()).padStart(2, "0"));
+        const label = key.join("-");
+        buckets.set(label, (buckets.get(label) || 0) + Math.max(0, Number(row.playedSec) || 0));
+      }
+      return [...buckets].sort(([a], [b]) => b.localeCompare(a));
+    },
+
     aggregate(records, { sinceMs = 0, topN = 10 } = {}) {
       const filtered = (records || []).filter((r) => r && r.trackId && (Number(r.at) || 0) >= sinceMs && r.outcome !== "skip");
       const artistMap = new Map();
@@ -71,8 +84,8 @@
           margin-bottom: 12px;
         }
         .cd-stat-card {
-          background: #19191b;
-          border: 1px solid rgba(237, 237, 237, 0.08);
+          background: var(--cd-card);
+          border: 1px solid var(--cd-line);
           border-radius: 12px;
           padding: 16px 20px;
         }
@@ -80,7 +93,7 @@
           font-size: 28px;
           font-weight: 500;
           line-height: 1.1;
-          color: #ededed;
+          color: var(--cd-text);
           font-variant-numeric: tabular-nums;
           margin-top: 8px;
         }
@@ -89,19 +102,19 @@
           flex-direction: column;
           gap: 6px;
           padding: 8px 0;
-          border-top: 1px solid rgba(237, 237, 237, 0.06);
+          border-top: 1px solid var(--cd-line);
         }
         .cd-bar-row:first-child { border-top: none; padding-top: 0; }
         .cd-bar-track {
           height: 4px;
           border-radius: 2px;
-          background: #232325;
+          background: var(--cd-surface-2);
           overflow: hidden;
         }
         .cd-bar-fill {
           height: 100%;
           border-radius: 2px;
-          background: #52525b;
+          background: var(--cd-text-2);
         }
         .cd-bar-fill.lead { background: #a238ff; }
         @media (max-width: 640px) {
@@ -138,6 +151,7 @@
             const db = req.result;
             const tx = db.transaction("history", "readonly");
             const getAll = tx.objectStore("history").getAll();
+            db.close();
             getAll.onsuccess = () => { clearTimeout(timer); resolve(getAll.result || []); };
             getAll.onerror = () => { clearTimeout(timer); resolve([]); };
           };
@@ -215,6 +229,43 @@
         return;
       }
 
+      const monthly = this._period === "all";
+      const timeline = StatsEngine.timeline(records, sinceMs, monthly);
+      const chart = document.createElement("div");
+      chart.className = "cd-card";
+      chart.innerHTML = '<div class="cd-card-title">Время по ' + (monthly ? "месяцам" : "дням") + '</div>';
+      const max = Math.max(1, ...timeline.map(([, seconds]) => seconds));
+      const bars = document.createElement("div");
+      bars.style.cssText = "max-height:230px;overflow:auto;margin-top:12px";
+      for (const [label, seconds] of timeline) {
+        const row = document.createElement("div");
+        row.style.cssText = "display:grid;grid-template-columns:90px 1fr 95px;align-items:center;gap:8px;margin:6px 0;font-size:12px";
+        row.innerHTML = '<span></span><div style="background:var(--cd-surface-2);border-radius:6px"><div style="height:8px;border-radius:6px;background:var(--cd-chart-accent, #a238ff)"></div></div><span></span>';
+        row.firstChild.textContent = label;
+        row.children[1].firstChild.style.width = (seconds * 100 / max) + "%";
+        row.lastChild.textContent = seconds < 60 ? seconds + " сек" : this._formatTime(Math.round(seconds / 60));
+        bars.appendChild(row);
+      }
+      chart.appendChild(bars);
+      el.appendChild(chart);
+
+      const recent = document.createElement("div");
+      recent.className = "cd-card";
+      recent.innerHTML = '<div class="cd-card-title">Последние прослушивания</div>';
+      for (const item of records.filter(row => row.at >= sinceMs).slice(-10).reverse()) {
+        const row = document.createElement("div");
+        row.className = "cd-row";
+        row.style.marginTop = "10px";
+        const title = document.createElement("span");
+        title.textContent = item.artist + " — " + item.title;
+        const date = document.createElement("span");
+        date.className = "cd-muted";
+        date.textContent = new Date(item.at).toLocaleString() + (item.outcome === "skip" ? " · пропуск" : "");
+        row.append(title, date);
+        recent.appendChild(row);
+      }
+      el.appendChild(recent);
+
       /* Top artists */
       const artCard = document.createElement("div");
       artCard.className = "cd-card";
@@ -226,7 +277,7 @@
         row.className = "cd-bar-row";
         row.innerHTML = `
           <div class="cd-row">
-            <span style="font-size:13px;color:#ededed">${idx + 1}. ${CD.esc(a.name)}</span>
+            <span style="font-size:13px;color:var(--cd-text)">${idx + 1}. ${CD.esc(a.name)}</span>
             <span class="cd-num">${a.plays} · ${this._formatTime(Math.round(a.seconds / 60))}</span>
           </div>
           <div class="cd-bar-track"><div class="cd-bar-fill ${idx === 0 ? "lead" : ""}" style="width:${pct}%"></div></div>
@@ -242,11 +293,11 @@
       stats.topTracks.forEach((t, idx) => {
         const row = document.createElement("div");
         row.className = "cd-row";
-        row.style.cssText = "padding:8px 0;border-top:1px solid rgba(237,237,237,0.06)";
+        row.style.cssText = "padding:8px 0;border-top:1px solid var(--cd-line)";
         if (idx === 0) row.style.borderTop = "none";
         row.innerHTML = `
           <div class="cd-field-copy">
-            <div style="font-size:13px;color:#ededed;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${idx + 1}. ${CD.esc(t.title)}</div>
+            <div style="font-size:13px;color:var(--cd-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${idx + 1}. ${CD.esc(t.title)}</div>
             <div class="cd-muted">${CD.esc(t.artist)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:12px;flex-shrink:0">

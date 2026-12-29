@@ -55,7 +55,7 @@
       });
     },
 
-    /** Perceptually uniform logarithmic volume curve (maps slider 0..1 to audio amplitude 0..1). */
+    /** Power-law volume curve (maps slider 0..1 to audio amplitude 0..1). */
     curveVolume(linear, exponent = 2.5) {
       const u = Math.max(0, Math.min(1, Number(linear) || 0));
       if (u <= 0) return 0;
@@ -74,8 +74,6 @@
     defaultEnabled: true,
 
     _timer: null,
-    _baseVolume: null,
-    _lastAppliedVol: null,
     _lastTrackId: "",
     _fadeInUntil: 0,
     _badge: null,
@@ -86,8 +84,8 @@
     _eqAudioEl: null,
     _eqFilters: [],
     _eqWarnedCors: false,
-    _origVolDesc: null,
-    _volPatched: false,
+    _media: null,
+    _volumeLimit: 1,
 
     setup(CD) {
       this._CD = CD;
@@ -325,7 +323,8 @@
 
       this._ensureBadgeMounted();
       this._watchAudioPopover();
-      this._installLogVolume();
+      this._volumeLimit = 0.1;
+      this._reapplyLogVolume();
 
       CD.registerTab("audio", {
         title: "Аудио и кроссфейд",
@@ -334,86 +333,80 @@
         render: (el) => this._render(el)
       });
 
-      this._timer = setInterval(() => this._tick(), 120);
+      CD.registerTab("equalizer", {
+        title: "Эквалайзер",
+        group: "Плеер",
+        order: 20,
+        render: el => this._renderEq(el)
+      });
+
+      this._timer = CD.every(100, st => this._tick(st));
     },
 
     teardown(CD) {
-      clearInterval(this._timer);
-      if (this._baseVolume !== null) {
-        CD.dz.setVolume(this._baseVolume);
-      }
+      this._timer?.();
+      CD.volume.apply("audio", 1);
+      this._lastTrackId = "";
+      this._fadeInUntil = 0;
       this._badgeWrap?.remove();
       this._badge?.remove();
       this._badgeWrap = null;
       this._badge = null;
-      this._popObserver?.disconnect();
+      this._popObserver?.();
       document.querySelectorAll(".cd-audio-pop-ext").forEach((el) => el.remove());
       this._uninstallLogVolume();
       this._resetEqGains(true);
       CD.removeStyle("audio");
       CD.tabs.delete("audio");
+      CD.tabs.delete("equalizer");
     },
 
     _installLogVolume() {
-      if (this._volPatched || typeof HTMLMediaElement === "undefined") return;
+      if (typeof HTMLMediaElement === "undefined" || (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true))) return;
       const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
-      if (!desc?.get || !desc?.set || !desc.configurable) return;
-      this._origVolDesc = desc;
-      const self = this;
-
-      Object.defineProperty(HTMLMediaElement.prototype, "volume", {
-        configurable: true,
-        enumerable: desc.enumerable,
-        get() {
-          if (typeof this.__cdLinearVol === "number") return this.__cdLinearVol;
-          return desc.get.call(this);
-        },
-        set(val) {
-          const lin = Math.max(0, Math.min(1, Number(val)));
-          if (!Number.isFinite(lin)) return;
-          this.__cdLinearVol = lin;
-          const useLog = self._CD?.getSetting("audio:logVolume", true) !== false;
-          const exp = Number(self._CD?.getSetting("audio:logVolumeExp", 2.5)) || 2.5;
-          const out = useLog ? AudioMath.curveVolume(lin, exp) : lin;
-          desc.set.call(this, out);
-        }
-      });
-      this._volPatched = true;
-      this._reapplyLogVolume();
+      if (!desc?.get || !desc?.set) return;
+      this._media ??= new Map();
+      const mod = this;
+      for (const [el, restore] of this._media) if (!el.isConnected) restore();
+      for (const el of document.querySelectorAll("audio")) {
+        if (this._media.has(el) || Object.hasOwn(el, "volume")) continue;
+        let linear = desc.get.call(el);
+        const set = value => {
+          const n = Number(value);
+          if (!(n >= 0 && n <= 1)) return desc.set.call(el, value);
+          linear = n;
+          const exp = mod._CD.getSetting("audio:logVolumeExp", 2.5);
+          const limited = n * mod._volumeLimit;
+          desc.set.call(el, mod._CD.getSetting("audio:logVolume", true) ? AudioMath.curveVolume(limited, exp) : limited);
+        };
+        Object.defineProperty(el, "volume", { configurable: true, get: () => linear, set });
+        this._media.set(el, () => {
+          if (Object.getOwnPropertyDescriptor(el, "volume")?.set === set) {
+            delete el.volume;
+            desc.set.call(el, linear);
+          }
+          this._media.delete(el);
+        });
+        set(linear);
+      }
     },
 
     _reapplyLogVolume() {
-      if (!this._volPatched || !this._origVolDesc) return;
-      const useLog = this._CD?.getSetting("audio:logVolume", true) !== false;
-      const exp = Number(this._CD?.getSetting("audio:logVolumeExp", 2.5)) || 2.5;
-      document.querySelectorAll("audio, video").forEach((el) => {
-        try {
-          const lin = typeof el.__cdLinearVol === "number" ? el.__cdLinearVol : this._origVolDesc.get.call(el);
-          el.__cdLinearVol = lin;
-          this._origVolDesc.set.call(el, useLog ? AudioMath.curveVolume(lin, exp) : lin);
-        } catch {}
-      });
+      const percent = Number(this._CD.getSetting("audio:limitPercent", this._volumeLimit * 100));
+      this._volumeLimit = Math.min(100, Math.max(1, percent || 10)) / 100;
+      if (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true)) return this._uninstallLogVolume();
+      this._installLogVolume();
+      for (const el of this._media?.keys() || []) el.volume = el.volume;
     },
 
     _uninstallLogVolume() {
-      if (!this._volPatched || !this._origVolDesc) return;
-      const desc = this._origVolDesc;
-      document.querySelectorAll("audio, video").forEach((el) => {
-        try {
-          if (typeof el.__cdLinearVol === "number") {
-            desc.set.call(el, el.__cdLinearVol);
-            delete el.__cdLinearVol;
-          }
-        } catch {}
-      });
-      Object.defineProperty(HTMLMediaElement.prototype, "volume", desc);
-      this._volPatched = false;
-      this._origVolDesc = null;
+      for (const restore of this._media?.values() || []) restore();
     },
 
     _watchAudioPopover() {
       const tryInject = (root) => {
         if (!root || root.nodeType !== 1) return;
+        if (root.tagName === "AUDIO" || root.querySelector?.("audio")) this._installLogVolume();
         const candidates = root.matches?.('[role="dialog"], [role="menu"], [data-testid*="popover"], [class*="popper"], [class*="popover"]')
           ? [root]
           : [...(root.querySelectorAll?.('[role="dialog"], [role="menu"], [data-testid*="popover"], [class*="popper"], [class*="popover"]') || [])];
@@ -434,14 +427,15 @@
         }
       };
 
-      this._popObserver = new MutationObserver((mutations) => {
+      this._popObserver = this._CD.on("dom:changes", (mutations) => {
+        if (this._media?.size && [...this._media.keys()].some(el => !el.isConnected)) this._installLogVolume();
         for (const m of mutations) {
           for (const node of m.addedNodes) {
             tryInject(node);
           }
         }
       });
-      this._popObserver.observe(document.body, { childList: true, subtree: true });
+
     },
 
     _mountPopoverSection(container) {
@@ -546,7 +540,7 @@
       ext.querySelector("#cd-pop-eq-open").addEventListener("click", (e) => {
         e.stopPropagation();
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-        setTimeout(() => CD.openPanel("audio"), 0);
+        setTimeout(() => CD.openPanel("equalizer"), 0);
       });
 
       const waveBtns = ext.querySelector("#cd-pop-wave-btns");
@@ -691,10 +685,11 @@
       return this._CD.getSetting("audio:localGains", {}) || {};
     },
 
-    _tick() {
+    _tick(state) {
       const CD = this._CD;
-      const st = CD.dz.state();
+      const st = state === undefined ? CD.dz.state() : state;
       if (!st?.song) {
+        CD.volume.apply("audio", 1, st?.volume ?? null);
         if (this._badge) this._badge.classList.remove("show");
         return;
       }
@@ -705,15 +700,6 @@
       const normalize = CD.getSetting("audio:normalize", false) === true;
       const targetLufs = Number(CD.getSetting("audio:targetLufs", -14)) || -14;
       const showCodec = CD.getSetting("audio:showCodec", true) !== false;
-
-      // Track user's manual volume changes (ignore our own fade/norm writes)
-      if (st.volume !== null) {
-        if (this._baseVolume === null) {
-          this._baseVolume = st.volume;
-        } else if (this._lastAppliedVol !== null && Math.abs(st.volume - this._lastAppliedVol) > 0.035) {
-          this._baseVolume = st.volume;
-        }
-      }
 
       // Detect track change -> trigger fade-in if crossfade enabled
       if (song.id !== this._lastTrackId) {
@@ -747,19 +733,7 @@
         }
       }
 
-      // Apply target volume only when crossfade or normalization is active and sleep timer is not fading
-      if (!CD._sleepFading && (crossfadeSec > 0 || normalize) && this._baseVolume !== null) {
-        const desired = Math.max(0.01, Math.min(1, this._baseVolume * normMult * fadeMult));
-        if (this._lastAppliedVol === null || Math.abs(desired - this._lastAppliedVol) > 0.008) {
-          this._lastAppliedVol = desired;
-          CD.dz.setVolume(desired);
-        }
-      } else if (this._lastAppliedVol !== null) {
-        if (!CD._sleepFading && this._baseVolume !== null) {
-          CD.dz.setVolume(this._baseVolume);
-        }
-        this._lastAppliedVol = null;
-      }
+      CD.volume.apply("audio", normMult * fadeMult, st.volume);
 
       // Apply 10-band equalizer when enabled
       this._syncEq();
@@ -821,19 +795,61 @@
       }
     },
 
+    _profiles(el) {
+      const CD = this._CD;
+      const defaults = { logVolume: true, logVolumeExp: 2.5, eqEnabled: false, eqGains: AudioMath.EQ_PRESETS.flat.gains,
+        eqPreset: "flat", normalize: false, targetLufs: -14, crossfadeSec: 0, smoothCurve: true };
+      const card = document.createElement("div");
+      card.className = "cd-card";
+      card.innerHTML = '<div class="cd-card-title">Профили звука</div><p class="cd-muted">Эквалайзер, кривая, нормализация и переходы. Положение громкости сохраняется отдельно в плеере.</p>';
+      for (const [id, label] of [["headphones", "Наушники"], ["speakers", "Колонки"], ["other", "Другой"]]) {
+        const key = "audio:profile:" + id;
+        const row = document.createElement("div");
+        row.className = "cd-row";
+        row.style.cssText = "flex-wrap:wrap;margin-top:10px";
+        row.innerHTML = '<span style="flex:1"></span><button class="cd-btn secondary">Сохранить</button><button class="cd-btn">Применить</button>';
+        row.firstChild.textContent = label;
+        const [save, load] = row.querySelectorAll("button");
+        load.disabled = !CD.getSetting(key, null);
+        save.onclick = () => {
+          const values = {};
+          for (const [k, fallback] of Object.entries(defaults)) values[k] = CD.getSetting("audio:" + k, fallback);
+          CD.setSetting(key, values);
+          load.disabled = false;
+          CD.toast("Сохранён профиль «" + label + "»");
+        };
+        load.onclick = () => {
+          const values = CD.getSetting(key, {});
+          for (const [k, fallback] of Object.entries(defaults)) CD.setSetting("audio:" + k, values[k] ?? fallback);
+          this._reapplyLogVolume();
+          this._syncEq();
+          this._render(el);
+          CD.toast("Применён профиль «" + label + "»");
+        };
+        card.appendChild(row);
+      }
+      el.appendChild(card);
+    },
+
     _render(el) {
       const CD = this._CD;
       el.innerHTML = "";
 
       const volCard = document.createElement("div");
       volCard.className = "cd-card";
-      volCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Шкала громкости (как в студийных плеерах)</div>`;
+      volCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Громкость</div>`;
       CD.renderSettingsSchema(volCard, [
+        {
+          key: "audio:limitPercent", type: "range", min: 1, max: 100, step: 1, unit: "%", default: 10,
+          label: "Предел громкости",
+          hint: "При 10% весь ползунок охватывает прежние 0–10%. Увеличивай предел постепенно. Он общий для всех профилей.",
+          onChange: () => this._reapplyLogVolume()
+        },
         {
           key: "audio:logVolume",
           type: "toggle",
-          label: "Логарифмическая кривая громкости",
-          hint: "Равномерное изменение громкости по всей длине ползунка вместо резкого скачка в самом начале",
+          label: "Степенная кривая громкости",
+          hint: "Без кривой шкала линейная. Предел громкости остаётся в силе.",
           default: true,
           onChange: () => this._reapplyLogVolume()
         },
@@ -841,8 +857,8 @@
           key: "audio:logVolumeExp",
           type: "range",
           label: "Плавность кривой",
-          hint: "2.0 — мягкая, 2.5 — оптимальная, 3.0+ — сверхточная на тихой громкости",
-          min: 1.5,
+          hint: "1 — линейная шкала. Чем выше значение, тем тише середина шкалы.",
+          min: 1,
           max: 3.5,
           step: 0.1,
           unit: "x",
@@ -851,6 +867,7 @@
         }
       ]);
       el.appendChild(volCard);
+      this._profiles(el);
 
       const cfCard = document.createElement("div");
       cfCard.className = "cd-card";
@@ -871,12 +888,12 @@
       ]);
 
       const analyzeBox = document.createElement("div");
-      analyzeBox.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)";
+      analyzeBox.className = "cd-schema";
       analyzeBox.innerHTML = `
-        <div class="cd-row">
-          <div>
-            <div style="font-size:12px;font-weight:600">Фоновый анализ локальных треков</div>
-            <div class="cd-muted" id="cd-analyze-status" style="font-size:11px">Если у загруженных MP3/FLAC нет данных громкости — проанализируйте их здесь.</div>
+        <div class="cd-row cd-schema-row">
+          <div class="cd-field-copy">
+            <div class="cd-field-label">Фоновый анализ локальных треков</div>
+            <div class="cd-muted" id="cd-analyze-status">Если у загруженных MP3/FLAC нет данных громкости — проанализируйте их здесь</div>
           </div>
           <button type="button" class="cd-btn secondary" id="cd-analyze-btn">Выбрать файлы</button>
           <input type="file" id="cd-analyze-input" accept="audio/*" multiple style="display:none">
@@ -888,7 +905,11 @@
       fileInp.addEventListener("change", () => this._analyzeLocalFiles(fileInp.files, statusEl));
       normCard.appendChild(analyzeBox);
       el.appendChild(normCard);
+    },
 
+    _renderEq(el) {
+      const CD = this._CD;
+      el.innerHTML = "";
       const eqCard = document.createElement("div");
       eqCard.className = "cd-card";
       eqCard.innerHTML = `

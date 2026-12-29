@@ -13,8 +13,12 @@
         "player-controls",
         `
         [data-cd-orig-like="1"] { display: none !important; }
-        [data-cd-pc-pos="left"], #cd-dislike-btn { order: -999 !important; margin-left: 6px !important; }
-        [data-cd-pc-pos="right"], #cd-like-btn { order: 999 !important; margin-right: 2px !important; }
+        [data-cd-pc-pos="left"], #cd-dislike-btn { order: -999 !important; margin-left: 0 !important; }
+        [data-cd-pc-pos="right"], #cd-like-btn { order: 999 !important; margin-right: 0 !important; }
+        @media (max-width: 1200px) {
+          .cd-transport-btn { width: 26px !important; height: 26px !important; }
+          .cd-transport-btn svg { width: 17px !important; height: 17px !important; }
+        }
         .cd-transport-btn {
           display: inline-flex;
           align-items: center;
@@ -53,14 +57,14 @@
       );
 
       this._mount();
-      this._observer = new MutationObserver(() => this._mount());
-      this._observer.observe(document.body, { childList: true, subtree: true });
-      this._syncTimer = setInterval(() => this._syncState(), 400);
+      this._observer = this._CD.on("dom:layout", () => this._mount());
+
+      this._syncTimer = CD.every(400, st => this._syncState(), true);
     },
 
     teardown(CD) {
-      clearInterval(this._syncTimer);
-      this._observer?.disconnect();
+      this._syncTimer?.();
+      this._observer?.();
       this._observer = null;
       document.querySelectorAll('[data-cd-pc-wrap="1"]').forEach((el) => el.remove());
       document.getElementById("cd-dislike-btn")?.remove();
@@ -74,7 +78,7 @@
       return (
         player.querySelector('[data-testid="add_to_favorite_button_off"], [data-testid="add_to_favorite_button_on"]') ||
         player.querySelector('[data-testid*="favorite_button"]') ||
-        player.querySelector('button[aria-label*="Избран"], button[aria-label*="Favorite"], button[aria-label*="Favourite"], button[aria-label*="Любим"]')
+        player.querySelector('button:not(.cd-transport-btn)[aria-label*="Избран"], button:not(.cd-transport-btn)[aria-label*="Favorite"], button:not(.cd-transport-btn)[aria-label*="Favourite"], button:not(.cd-transport-btn)[aria-label*="Любим"]')
       );
     },
 
@@ -82,26 +86,9 @@
       const player = document.getElementById("page_player") || document.querySelector('[data-testid="player_bar"]') || document;
       const direct =
         player.querySelector('[data-testid="dislike_button"], [data-testid="dont_recommend_button"], [data-testid*="ban_button"], [data-testid*="dislike"], [data-testid*="dont_recommend"], [data-testid*="not_interested"]') ||
-        player.querySelector('button[aria-label*="Не рекоменд" i], button[aria-label*="Не нрав" i], button[aria-label*="Исключ" i], button[aria-label*="Удалить из рекомендац" i], button[aria-label*="Dislike" i], button[aria-label*="Don\'t recommend" i], button[aria-label*="Exclude" i]');
+        player.querySelector('button:not(.cd-transport-btn)[aria-label*="Не рекоменд" i], button:not(.cd-transport-btn)[aria-label*="Не нрав" i], button:not(.cd-transport-btn)[aria-label*="Исключ" i], button:not(.cd-transport-btn)[aria-label*="Удалить из рекомендац" i], button:not(.cd-transport-btn)[aria-label*="Dislike" i], button:not(.cd-transport-btn)[aria-label*="Don\'t recommend" i], button:not(.cd-transport-btn)[aria-label*="Exclude" i]');
       if (direct && direct.id !== "cd-dislike-btn") return direct;
 
-      // Fallback: look strictly inside the left-side track-actions list next to nativeLike / add-to-playlist (+)
-      const anchor =
-        this._findNativeLike() ||
-        player.querySelector('[data-testid*="add_to_playlist"], button[aria-label*="плейлист" i], button[aria-label*="playlist" i]');
-      const row = anchor?.closest("ul") || anchor?.parentElement;
-      if (row && row !== player) {
-        const forbidden = /previous|next|play|pause|shuffle|repeat|назад|предыдущ|следующ|воспроизв|пауза|перемеш|повтор|плейлист|playlist|очеред|queue|меню|more|ещё|опции/i;
-        for (const btn of row.querySelectorAll("button")) {
-          if (btn.id === "cd-dislike-btn" || btn.id === "cd-like-btn" || btn === anchor) continue;
-          const lbl = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""} ${btn.getAttribute("data-testid") || ""}`;
-          if (forbidden.test(lbl)) continue;
-          const r = btn.getBoundingClientRect();
-          if (r.width > 0 && r.left < window.innerWidth * 0.34 && btn.querySelector("svg")) {
-            return btn;
-          }
-        }
-      }
       return null;
     },
 
@@ -142,18 +129,20 @@
     },
 
     _mount() {
-      // Hide original native like/dislike buttons in player bar so there are no duplicates
-      const nativeLike = this._findNativeLike();
-      if (nativeLike && nativeLike.id !== "cd-like-btn") {
-        const box = nativeLike.closest("li") || nativeLike;
-        box.setAttribute("data-cd-orig-like", "1");
-      }
-      const nativeDislike = this._findNativeDislike();
-      if (nativeDislike && nativeDislike.id !== "cd-dislike-btn") {
-        const box = nativeDislike.closest("li") || nativeDislike;
-        box.setAttribute("data-cd-orig-like", "1");
-      }
-
+      const syncOriginals = () => {
+        const hidden = new Set();
+        for (const [id, native] of [["cd-like-btn", this._findNativeLike()], ["cd-dislike-btn", this._findNativeDislike()]]) {
+          const replacement = document.getElementById(id);
+          if (!native || !replacement || native === replacement) continue;
+          const box = native.closest("li") || native;
+          if (!box.contains(replacement)) hidden.add(box);
+        }
+        document.querySelectorAll('[data-cd-orig-like="1"]').forEach(el => {
+          if (!hidden.has(el)) el.removeAttribute("data-cd-orig-like");
+        });
+        hidden.forEach(el => el.setAttribute("data-cd-orig-like", "1"));
+      };
+      syncOriginals();
       if (document.getElementById("cd-dislike-btn") && document.getElementById("cd-like-btn")) {
         this._syncState();
         return;
@@ -210,6 +199,7 @@
         anchors.rightContainer.insertBefore(wrapIfList(anchors.rightContainer, likeBtn, "right"), anchors.rightItem.nextSibling);
       }
 
+      syncOriginals();
       this._syncState();
     },
 
@@ -248,7 +238,7 @@
       const nativeDislike = this._findNativeDislike();
       const song = CD.dz.state()?.song;
       const recoMod = CD.modules.get("reco");
-      if (song && recoMod?._blockTrack) {
+      if (song && recoMod?.active && recoMod._blockTrack) {
         recoMod._blockTrack(song);
       }
       if (nativeDislike) {

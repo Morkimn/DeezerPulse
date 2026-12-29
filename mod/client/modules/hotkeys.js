@@ -52,11 +52,11 @@
           e.preventDefault();
           const song = CD.dz.state()?.song;
           const recoMod = CD.modules.get("reco");
-          if (song && recoMod?._blockTrack) {
+          if (song && recoMod?.active && recoMod._blockTrack) {
             recoMod._blockTrack(song);
             CD.dz.raw()?.control?.nextSong?.();
           } else {
-            CD.toast("Сейчас ничего не играет");
+            CD.toast(song ? "Включите «Мою волну» для блокировки" : "Сейчас ничего не играет");
           }
         } else if (combo === map["play-mix"]) {
           e.preventDefault();

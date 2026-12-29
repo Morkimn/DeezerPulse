@@ -344,6 +344,7 @@ async function main() {
   let latestMedia = null;
   let latestMediaAt = 0;
   let lastUpdateAt = 0;
+  let lastError = "";
   let nextConnectAt = 0;
   let reportedDiscordUnavailable = false;
   let pausedSince = null;
@@ -387,6 +388,7 @@ async function main() {
       pauseTimeout: runtimeConfig.pauseTimeout,
       reconnectSec: runtimeConfig.reconnectSec,
       showSmallIcon: runtimeConfig.showSmallIcon,
+      lastAck: lastUpdateAt, lastError, published: Boolean(published),
       discordConnected: Boolean(ipc && !ipc.closed),
       mediaStatus: active?.status ?? "Absent",
       track: active?.title ? {
@@ -624,10 +626,12 @@ async function main() {
           }
           try {
             await ipc.setActivity(desired);
+            lastError = "";
             published = desired;
             lastUpdateAt = Date.now();
             pushTrayState();
           } catch (error) {
+            lastError = error.message;
             if (!values.background) {
               console.error(`Discord не принял обновление активности (${error.message}). Повтор через несколько секунд.`);
             }

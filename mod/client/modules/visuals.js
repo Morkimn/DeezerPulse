@@ -63,27 +63,28 @@
         render: (el) => this._render(el)
       });
 
-      this._timer = setInterval(() => {
+      this._timer = CD.every(2000, st => {
         if (CD.getSetting("visuals:dynamicAccent", true) === false) {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
           return;
         }
-        const song = CD.dz.state()?.song;
+        const song = st?.song;
         if (!song?.cover || song.cover === this._lastCover) return;
         this._lastCover = song.cover;
         this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
-      }, 2000);
+      }, true);
     },
 
     teardown(CD) {
-      clearInterval(this._timer);
-      this._sbObserver?.disconnect();
+      this._timer?.();
+      this._sbObserver?.();
       this._sbObserver = null;
       this._clearSidebarMarks();
       CD.removeStyle("visuals");
       CD.removeStyle("visuals-sidebar");
       CD.removeStyle("visuals-preset");
+      CD.removeStyle("visuals-editor");
       CD.removeStyle("visuals-custom");
       CD.removeStyle("visuals-accent");
       CD.tabs.delete("appearance");
@@ -191,11 +192,10 @@
         CD.addStyle("visuals-sidebar", sbCss);
         this._markSidebarLayout();
         if (!this._sbObserver) {
-          this._sbObserver = new MutationObserver(() => this._markSidebarLayout());
-          this._sbObserver.observe(document.body, { childList: true, subtree: true });
+          this._sbObserver = this._CD.on("dom:layout", () => this._markSidebarLayout());
         }
       } else {
-        this._sbObserver?.disconnect();
+        this._sbObserver?.();
         this._sbObserver = null;
         this._clearSidebarMarks();
         CD.removeStyle("visuals-sidebar");
@@ -206,10 +206,32 @@
       if (presetCss) CD.addStyle("visuals-preset", presetCss);
       else CD.removeStyle("visuals-preset");
 
+      this._applyEditor();
       const customCss = String(CD.getSetting("visuals:customCss", "") || "").trim();
       if (customCss) CD.addStyle("visuals-custom", customCss);
       else CD.removeStyle("visuals-custom");
       if (typeof CD.syncTheme === "function") setTimeout(() => CD.syncTheme(), 60);
+    },
+
+    _applyEditor() {
+      const CD = this._CD;
+      if (!CD.getSetting("visuals:editor", false)) return CD.removeStyle("visuals-editor");
+      const color = CD.getSetting("visuals:accent", null);
+      const accent = /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+      const radius = Math.max(0, Math.min(24, Number(CD.getSetting("visuals:radius", 12))));
+      const opacity = Math.max(70, Math.min(100, Number(CD.getSetting("visuals:opacity", 100))));
+      const padding = Math.max(6, Math.min(24, Number(CD.getSetting("visuals:padding", 16))));
+      CD.addStyle("visuals-editor", [
+        "#cd-panel, #cd-panel .cd-card {border-radius:" + radius + "px}",
+        "#cd-panel .cd-card {padding:" + padding + "px}",
+        "#cd-panel {opacity:" + opacity / 100 + "}",
+        ...(accent ? [
+          "#cd-panel {--cd-chart-accent:" + accent + "}",
+          "#cd-panel .cd-range {accent-color:" + accent + " !important}",
+          "#cd-panel .cd-switch input:checked + .cd-slider, #cd-panel .cd-bar-fill {background:" + accent + " !important;border-color:" + accent + " !important}",
+          "#cd-panel .cd-nav-item.active {box-shadow:inset 3px 0 " + accent + "}"
+        ] : [])
+      ].join("\n"));
     },
 
     _render(el) {
@@ -269,6 +291,35 @@
       ]);
       el.appendChild(themeCard);
 
+      const editor = document.createElement("div");
+      editor.className = "cd-card";
+      editor.innerHTML = '<div class="cd-card-title">Редактор панели мода</div><div class="cd-row" style="margin-top:12px;flex-wrap:wrap"><label style="display:flex;align-items:center;gap:12px">Свой акцент<input type="color" aria-label="Цвет акцента"></label></div>';
+      const color = editor.querySelector("input");
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "cd-btn secondary";
+      reset.textContent = "Сбросить акцент";
+      color.parentElement.after(reset);
+      color.value = CD.getSetting("visuals:accent", null) || "#a238ff";
+      reset.disabled = !CD.getSetting("visuals:accent", null);
+      reset.onclick = () => {
+        CD.setSetting("visuals:accent", null);
+        color.value = "#a238ff";
+        reset.disabled = true;
+        this._applyEditor();
+      };
+      color.oninput = () => {
+        reset.disabled = false;
+        CD.setSetting("visuals:accent", color.value);
+        this._applyEditor();
+      };
+      CD.renderSettingsSchema(editor, [
+        { key: "visuals:editor", type: "toggle", label: "Использовать свои параметры", hint: "Сброс акцента вернёт цвет обложки или стандартный фиолетовый.", default: false },
+        { key: "visuals:radius", type: "range", label: "Скругление", min: 0, max: 24, default: 12, unit: " px" },
+        { key: "visuals:opacity", type: "range", label: "Непрозрачность", min: 70, max: 100, default: 100, unit: "%" },
+        { key: "visuals:padding", type: "range", label: "Отступы карточек", min: 6, max: 24, default: 16, unit: " px" }
+      ].map(field => ({ ...field, onChange: () => this._applyEditor() })));
+      el.appendChild(editor);
       const cssCard = document.createElement("div");
       cssCard.className = "cd-card";
       cssCard.innerHTML = `
@@ -300,6 +351,7 @@
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
+        if (!this.active || !this._lastCover || !url.includes(this._lastCover)) return;
         try {
           const canvas = document.createElement("canvas");
           canvas.width = 16;
