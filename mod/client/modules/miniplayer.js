@@ -528,7 +528,7 @@
             align-items: center;
             justify-content: space-between;
             width: 100%;
-            gap: 4px;
+            gap: 0;
           }
           .dock-btn {
             flex-shrink: 0;
@@ -536,8 +536,8 @@
             border: none;
             background: transparent;
             color: rgba(255, 255, 255, 0.58);
-            width: 32px;
-            height: 32px;
+            width: clamp(26px, 10.5vw, 34px);
+            height: clamp(26px, 10.5vw, 34px);
             border-radius: 50%;
             display: inline-flex;
             align-items: center;
@@ -549,15 +549,19 @@
           .dock-btn:active { transform: scale(0.92); }
           .dock-btn.active { color: #ffffff; }
           .dock-btn.liked { color: #ff4d79; }
-          .dock-btn svg { width: 18px; height: 18px; display: block; }
+          .dock-btn svg { width: clamp(14px, 6vw, 18px); height: clamp(14px, 6vw, 18px); display: block; }
           .dock-btn.play {
-            width: 44px;
-            height: 44px;
+            width: clamp(36px, 14.5vw, 44px);
+            height: clamp(36px, 14.5vw, 44px);
             background: #e8e8ec;
             color: #18181a;
           }
           .dock-btn.play:hover { background: #ffffff; color: #121214; }
-          .dock-btn.play svg { width: 20px; height: 20px; }
+          .dock-btn.play svg { width: clamp(16px, 6.8vw, 20px); height: clamp(16px, 6.8vw, 20px); }
+
+          @media (max-width: 275px) {
+            .stage { padding-left: 12px; padding-right: 12px; }
+          }
 
           /* Tall / Expanded layout */
           @media (min-height: 455px) {
