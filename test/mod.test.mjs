@@ -282,4 +282,6 @@ test("ASAR hook snippet is syntactically valid and wires titlebar settings + min
   assert.ok(hook.includes("cd-tb-settings"));
   assert.ok(hook.includes("cd-tb-miniplayer"));
   assert.ok(hook.includes("cd-titlebar-actions"));
+  assert.ok(hook.includes("setWindowOpenHandler"));
+  assert.ok(hook.includes('details.url==="about:blank"'));
 });

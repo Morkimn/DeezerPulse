@@ -409,6 +409,39 @@ function runFile(wc,file,done){
   });
 }
 e.app.on("web-contents-created",function(_ev,wc){
+  if(typeof wc.setWindowOpenHandler==="function"){
+    var origWoh=wc.setWindowOpenHandler.bind(wc);
+    wc.setWindowOpenHandler=function(handler){
+      return origWoh(function(details){
+        if(details&&details.url==="about:blank"){
+          return {
+            action:"allow",
+            overrideBrowserWindowOptions:{
+              width:356,
+              height:158,
+              useContentSize:true,
+              minWidth:280,
+              minHeight:130,
+              alwaysOnTop:true,
+              autoHideMenuBar:true,
+              maximizable:false,
+              backgroundColor:"#141415",
+              title:"Deezer · Мини-плеер"
+            }
+          };
+        }
+        return typeof handler==="function"?handler(details):{action:"deny"};
+      });
+    };
+    wc.on("did-create-window",function(childWin,details){
+      if(details&&details.url==="about:blank"){
+        try{
+          childWin.setMenuBarVisibility(false);
+          childWin.setAlwaysOnTop(true,"floating");
+        }catch(_){}
+      }
+    });
+  }
   wc.on("dom-ready",function(){
     var url="";try{url=wc.getURL();}catch(_){}
     if(url.indexOf("titlebar.html")!==-1){
