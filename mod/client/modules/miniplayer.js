@@ -210,6 +210,7 @@
         }
         this._pipWin = win;
         this._pinned = true;
+        this._lastSampledCover = null;
         document.getElementById("cd-player-pip-btn")?.classList.add("active");
 
         if (!win.document.head || !win.document.body) {
@@ -245,11 +246,12 @@
             width: 100%;
             height: 100%;
             overflow: hidden;
-            background: #242426;
+            background: var(--mp-bg, #242426);
             color: #f4f4f6;
             font-family: ${getComputedStyle(document.body).fontFamily || "'Segoe UI', system-ui, sans-serif"};
             user-select: none;
             -webkit-font-smoothing: antialiased;
+            transition: background-color 360ms ease;
           }
           body {
             display: flex;
@@ -262,7 +264,7 @@
             display: flex;
             align-items: center;
             justify-content: flex-end;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
             -webkit-app-region: drag;
           }
           .tb-btn {
@@ -292,6 +294,12 @@
             justify-content: center;
             padding: 14px 18px 16px;
           }
+          .hero {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+          }
           .cover-wrap {
             position: relative;
             width: 100%;
@@ -299,8 +307,8 @@
             aspect-ratio: 1 / 1;
             border-radius: 12px;
             overflow: hidden;
-            background: #18181a;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+            background: rgba(0, 0, 0, 0.28);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
             flex-shrink: 0;
           }
           .cover {
@@ -318,7 +326,7 @@
             display: flex;
             flex-direction: column;
             justify-content: space-between;
-            padding: 12px;
+            padding: 10px;
           }
           .cover-wrap:hover .cover-overlay,
           .cover-wrap.dragging .cover-overlay {
@@ -329,8 +337,8 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            height: 36px;
-            padding: 0 12px;
+            height: 34px;
+            padding: 0 11px;
             border-radius: 999px;
             background: rgba(18, 18, 20, 0.72);
             backdrop-filter: blur(10px);
@@ -339,8 +347,8 @@
             border: none;
             background: transparent;
             color: rgba(255, 255, 255, 0.85);
-            width: 22px;
-            height: 22px;
+            width: 20px;
+            height: 20px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -348,13 +356,13 @@
             flex-shrink: 0;
           }
           .vol-mute:hover { color: #ffffff; }
-          .vol-mute svg { width: 17px; height: 17px; display: block; }
+          .vol-mute svg { width: 16px; height: 16px; display: block; }
           .vol-pct {
             font-size: 12px;
             font-weight: 500;
-            color: rgba(255, 255, 255, 0.78);
+            color: rgba(255, 255, 255, 0.8);
             font-variant-numeric: tabular-nums;
-            min-width: 30px;
+            min-width: 28px;
             text-align: right;
             flex-shrink: 0;
           }
@@ -371,7 +379,7 @@
             width: 100%;
             height: 4px;
             border-radius: 999px;
-            background: rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.22);
             overflow: hidden;
           }
           .slider-fill {
@@ -381,17 +389,73 @@
             background: #ffffff;
             transition: width 80ms linear;
           }
+          .slider-thumb {
+            position: absolute;
+            top: 50%;
+            left: 0%;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #ffffff;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+            transform: translate(-50%, -50%) scale(0);
+            opacity: 0;
+            pointer-events: none;
+            transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease, left 80ms linear;
+          }
+          .hover-bar {
+            display: flex;
+            align-items: center;
+            width: 100%;
+          }
+          .hover-bar:hover .slider-thumb,
+          .hover-bar.dragging .slider-thumb,
+          .vol-pill:hover .slider-thumb,
+          .vol-pill.dragging .slider-thumb {
+            transform: translate(-50%, -50%) scale(1);
+            opacity: 1;
+          }
+          .bar-side {
+            flex-shrink: 0;
+            font-size: 12px;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+            color: rgba(255, 255, 255, 0.78);
+            opacity: 0;
+            max-width: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            transition: opacity 160ms ease, max-width 180ms cubic-bezier(0.22, 1, 0.36, 1), margin 180ms cubic-bezier(0.22, 1, 0.36, 1);
+          }
+          .hover-bar:hover .bar-side.left,
+          .hover-bar.dragging .bar-side.left {
+            opacity: 0.82;
+            max-width: 44px;
+            margin-right: 10px;
+          }
+          .hover-bar:hover .bar-side.right,
+          .hover-bar.dragging .bar-side.right {
+            opacity: 0.82;
+            max-width: 44px;
+            margin-left: 10px;
+          }
+          .hover-bar .vol-mute.bar-side {
+            width: 22px;
+            height: 22px;
+          }
 
           .ov-transport {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 6px;
+            gap: 4px;
           }
           .ov-btn {
+            flex-shrink: 0;
+            aspect-ratio: 1 / 1;
             border: none;
             border-radius: 50%;
-            background: rgba(18, 18, 20, 0.74);
+            background: rgba(18, 18, 20, 0.76);
             backdrop-filter: blur(8px);
             color: rgba(255, 255, 255, 0.92);
             display: inline-flex;
@@ -400,23 +464,23 @@
             cursor: pointer;
             transition: transform 110ms ease, background-color 140ms ease, color 140ms ease, opacity 140ms ease;
           }
-          .ov-btn:hover { background: rgba(28, 28, 32, 0.9); color: #ffffff; }
+          .ov-btn:hover { background: rgba(28, 28, 32, 0.92); color: #ffffff; }
           .ov-btn:active { transform: scale(0.92); }
-          .ov-btn.sm { width: 34px; height: 34px; color: rgba(255, 255, 255, 0.56); }
-          .ov-btn.sm svg { width: 15px; height: 15px; }
+          .ov-btn.sm { width: 30px; height: 30px; color: rgba(255, 255, 255, 0.56); }
+          .ov-btn.sm svg { width: 14px; height: 14px; }
           .ov-btn.sm.active { color: #ffffff; }
-          .ov-btn.md { width: 38px; height: 38px; }
-          .ov-btn.md svg { width: 17px; height: 17px; }
-          .ov-btn.lg { width: 48px; height: 48px; }
-          .ov-btn.lg svg { width: 22px; height: 22px; }
+          .ov-btn.md { width: 36px; height: 36px; }
+          .ov-btn.md svg { width: 16px; height: 16px; }
+          .ov-btn.lg { width: 44px; height: 44px; }
+          .ov-btn.lg svg { width: 20px; height: 20px; }
 
           .ov-bottom {
             display: flex;
             align-items: center;
             justify-content: space-between;
           }
-          .ov-btn.react { width: 40px; height: 40px; }
-          .ov-btn.react svg { width: 18px; height: 18px; }
+          .ov-btn.react { width: 38px; height: 38px; }
+          .ov-btn.react svg { width: 17px; height: 17px; }
           .ov-btn.liked { color: #ff4d79; }
 
           .meta {
@@ -436,7 +500,7 @@
           }
           .artist {
             font-size: 13px;
-            color: #9a9aa0;
+            color: rgba(255, 255, 255, 0.62);
             margin-top: 2px;
             white-space: nowrap;
             overflow: hidden;
@@ -446,6 +510,7 @@
 
           .prog-wrap {
             width: 100%;
+            max-width: 360px;
             margin-top: 8px;
           }
           .prog-wrap .slider { height: 16px; }
@@ -453,6 +518,7 @@
           .dock {
             display: none;
             width: 100%;
+            max-width: 360px;
             flex-direction: column;
             gap: 12px;
             margin-top: 10px;
@@ -462,13 +528,16 @@
             align-items: center;
             justify-content: space-between;
             width: 100%;
+            gap: 4px;
           }
           .dock-btn {
+            flex-shrink: 0;
+            aspect-ratio: 1 / 1;
             border: none;
             background: transparent;
-            color: rgba(255, 255, 255, 0.56);
-            width: 34px;
-            height: 34px;
+            color: rgba(255, 255, 255, 0.58);
+            width: 32px;
+            height: 32px;
             border-radius: 50%;
             display: inline-flex;
             align-items: center;
@@ -476,7 +545,7 @@
             cursor: pointer;
             transition: transform 110ms ease, color 140ms ease, background-color 140ms ease;
           }
-          .dock-btn:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+          .dock-btn:hover { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
           .dock-btn:active { transform: scale(0.92); }
           .dock-btn.active { color: #ffffff; }
           .dock-btn.liked { color: #ff4d79; }
@@ -490,10 +559,47 @@
           .dock-btn.play:hover { background: #ffffff; color: #121214; }
           .dock-btn.play svg { width: 20px; height: 20px; }
 
+          /* Tall / Expanded layout */
           @media (min-height: 455px) {
             .cover-overlay { display: none !important; }
             .cover-wrap { max-width: min(100%, calc(100vh - 236px)); }
             .dock { display: flex; }
+          }
+
+          /* Compact horizontal mini-bar layout */
+          @media (max-height: 295px) {
+            .stage { padding: 10px 16px 12px; gap: 6px; }
+            .hero {
+              flex-direction: row;
+              align-items: center;
+              justify-content: center;
+              gap: 12px;
+              max-width: 360px;
+            }
+            .cover-wrap {
+              width: 48px;
+              height: 48px;
+              max-width: 48px;
+              border-radius: 8px;
+              box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            }
+            .cover-overlay { display: none !important; }
+            .meta {
+              margin-top: 0;
+              text-align: left;
+              width: auto;
+              flex: 1;
+              min-width: 0;
+            }
+            .prog-wrap { margin-top: 4px; }
+            .dock {
+              display: flex;
+              margin-top: 2px;
+              gap: 8px;
+            }
+          }
+          @media (max-height: 219px) {
+            #dk-vol-row { display: none; }
           }
         `;
         win.document.head.appendChild(style);
@@ -504,33 +610,42 @@
             <button type="button" class="tb-btn close" id="mp-close" title="Закрыть">${ICONS.close}</button>
           </div>
           <div class="stage">
-            <div class="cover-wrap" id="mp-cover-wrap">
-              <img class="cover" id="p-cover" alt="">
-              <div class="cover-overlay">
-                <div class="vol-pill">
-                  <button type="button" class="vol-mute" id="ov-mute" title="Звук">${ICONS.volOn}</button>
-                  <div class="slider" id="ov-vol"><div class="slider-track"><div class="slider-fill" id="ov-vol-fill"></div></div></div>
-                  <span class="vol-pct" id="ov-vol-pct">50%</span>
-                </div>
-                <div class="ov-transport">
-                  <button type="button" class="ov-btn sm" id="ov-shuffle" title="Перемешать">${ICONS.shuffle}</button>
-                  <button type="button" class="ov-btn md" id="ov-prev" title="Предыдущий">${ICONS.prev}</button>
-                  <button type="button" class="ov-btn lg" id="ov-toggle" title="Пауза / Играть">${ICONS.pause}</button>
-                  <button type="button" class="ov-btn md" id="ov-next" title="Следующий">${ICONS.next}</button>
-                  <button type="button" class="ov-btn sm" id="ov-repeat" title="Повтор">${ICONS.repeat}</button>
-                </div>
-                <div class="ov-bottom">
-                  <button type="button" class="ov-btn react" id="ov-dislike" title="Не нравится">${ICONS.dislike}</button>
-                  <button type="button" class="ov-btn react" id="ov-like" title="В избранное">${ICONS.like}</button>
+            <div class="hero">
+              <div class="cover-wrap" id="mp-cover-wrap">
+                <img class="cover" id="p-cover" alt="">
+                <div class="cover-overlay">
+                  <div class="vol-pill">
+                    <button type="button" class="vol-mute" id="ov-mute" title="Звук">${ICONS.volOn}</button>
+                    <div class="slider" id="ov-vol"><div class="slider-track"><div class="slider-fill" id="ov-vol-fill"></div></div></div>
+                    <span class="vol-pct" id="ov-vol-pct">50%</span>
+                  </div>
+                  <div class="ov-transport">
+                    <button type="button" class="ov-btn sm" id="ov-shuffle" title="Перемешать">${ICONS.shuffle}</button>
+                    <button type="button" class="ov-btn md" id="ov-prev" title="Предыдущий">${ICONS.prev}</button>
+                    <button type="button" class="ov-btn lg" id="ov-toggle" title="Пауза / Играть">${ICONS.pause}</button>
+                    <button type="button" class="ov-btn md" id="ov-next" title="Следующий">${ICONS.next}</button>
+                    <button type="button" class="ov-btn sm" id="ov-repeat" title="Повтор">${ICONS.repeat}</button>
+                  </div>
+                  <div class="ov-bottom">
+                    <button type="button" class="ov-btn react" id="ov-dislike" title="Не нравится">${ICONS.dislike}</button>
+                    <button type="button" class="ov-btn react" id="ov-like" title="В избранное">${ICONS.like}</button>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div class="meta">
-              <div class="title" id="p-title">Ничего не играет</div>
-              <div class="artist" id="p-artist"></div>
+              <div class="meta">
+                <div class="title" id="p-title">Ничего не играет</div>
+                <div class="artist" id="p-artist"></div>
+              </div>
             </div>
             <div class="prog-wrap">
-              <div class="slider" id="mp-prog" title="Перемотка"><div class="slider-track"><div class="slider-fill" id="p-fill"></div></div></div>
+              <div class="hover-bar" id="mp-prog-row">
+                <span class="bar-side left" id="mp-time-cur">0:00</span>
+                <div class="slider" id="mp-prog" title="Перемотка">
+                  <div class="slider-track"><div class="slider-fill" id="p-fill"></div></div>
+                  <div class="slider-thumb" id="p-thumb"></div>
+                </div>
+                <span class="bar-side right" id="mp-time-dur">0:00</span>
+              </div>
             </div>
             <div class="dock">
               <div class="dock-transport">
@@ -542,7 +657,14 @@
                 <button type="button" class="dock-btn" id="dk-repeat" title="Повтор">${ICONS.repeat}</button>
                 <button type="button" class="dock-btn" id="dk-like" title="В избранное">${ICONS.like}</button>
               </div>
-              <div class="slider" id="dk-vol" title="Громкость"><div class="slider-track"><div class="slider-fill" id="dk-vol-fill"></div></div></div>
+              <div class="hover-bar" id="dk-vol-row">
+                <button type="button" class="vol-mute bar-side left" id="dk-mute" title="Звук">${ICONS.volOn}</button>
+                <div class="slider" id="dk-vol" title="Громкость">
+                  <div class="slider-track"><div class="slider-fill" id="dk-vol-fill"></div></div>
+                  <div class="slider-thumb" id="dk-vol-thumb"></div>
+                </div>
+                <span class="bar-side right" id="dk-vol-pct">50%</span>
+              </div>
             </div>
           </div>
         `;
@@ -568,14 +690,16 @@
         };
 
         const coverWrap = win.document.getElementById("mp-cover-wrap");
+        const progRow = win.document.getElementById("mp-prog-row");
+        const dkVolRow = win.document.getElementById("dk-vol-row");
         const setDragging = (d) => coverWrap?.classList.toggle("dragging", d);
 
         bindSlider(win.document.getElementById("ov-vol"), (v) => this._setVol(v), setDragging);
-        bindSlider(win.document.getElementById("dk-vol"), (v) => this._setVol(v));
+        bindSlider(win.document.getElementById("dk-vol"), (v) => this._setVol(v), (d) => dkVolRow?.classList.toggle("dragging", d));
         bindSlider(win.document.getElementById("mp-prog"), (frac) => {
           const dur = this._CD.dz.state()?.duration || 0;
           if (dur > 0) this._CD.dz.seek(frac * dur);
-        });
+        }, (d) => progRow?.classList.toggle("dragging", d));
 
         const pinBtn = win.document.getElementById("mp-pin");
         pinBtn.addEventListener("click", () => {
@@ -587,6 +711,7 @@
         win.document.getElementById("mp-close").addEventListener("click", () => this._close());
 
         win.document.getElementById("ov-mute").addEventListener("click", () => this._toggleMute());
+        win.document.getElementById("dk-mute").addEventListener("click", () => this._toggleMute());
         for (const id of ["ov-prev", "dk-prev"]) {
           win.document.getElementById(id).addEventListener("click", () => this._CD.dz.prev());
         }
@@ -675,12 +800,19 @@
       const volPct = Math.round(vol * 100);
       const ovVolFill = doc.getElementById("ov-vol-fill");
       const dkVolFill = doc.getElementById("dk-vol-fill");
+      const dkVolThumb = doc.getElementById("dk-vol-thumb");
       const volPctEl = doc.getElementById("ov-vol-pct");
+      const dkVolPctEl = doc.getElementById("dk-vol-pct");
       const muteBtn = doc.getElementById("ov-mute");
+      const dkMuteBtn = doc.getElementById("dk-mute");
       if (ovVolFill) ovVolFill.style.width = `${volPct}%`;
       if (dkVolFill) dkVolFill.style.width = `${volPct}%`;
+      if (dkVolThumb) dkVolThumb.style.left = `${volPct}%`;
       if (volPctEl) volPctEl.textContent = `${volPct}%`;
-      if (muteBtn) muteBtn.innerHTML = vol <= 0.005 ? ICONS.volMute : ICONS.volOn;
+      if (dkVolPctEl) dkVolPctEl.textContent = `${volPct}%`;
+      const volIcon = vol <= 0.005 ? ICONS.volMute : ICONS.volOn;
+      if (muteBtn) muteBtn.innerHTML = volIcon;
+      if (dkMuteBtn) dkMuteBtn.innerHTML = volIcon;
 
       const playIcon = st?.playing ? ICONS.pause : ICONS.play;
       for (const id of ["ov-toggle", "dk-toggle"]) {
@@ -718,20 +850,88 @@
         }
       }
 
+      const fmtTime = (sec) => {
+        const s = Math.max(0, Math.floor(Number(sec) || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      };
+      const thumbEl = doc.getElementById("p-thumb");
+      const curEl = doc.getElementById("mp-time-cur");
+      const durEl = doc.getElementById("mp-time-dur");
+
       if (!st?.song) {
         titleEl.textContent = "Ничего не играет";
         artistEl.textContent = "";
         fillEl.style.width = "0%";
+        if (thumbEl) thumbEl.style.left = "0%";
+        if (curEl) curEl.textContent = "0:00";
+        if (durEl) durEl.textContent = "0:00";
         coverEl.style.visibility = "hidden";
         return;
       }
 
       const nextSrc = this._CD.dz.coverUrl(st.song.cover, 500);
-      if (coverEl.src !== nextSrc) coverEl.src = nextSrc;
+      if (coverEl.src !== nextSrc) {
+        coverEl.src = nextSrc;
+        this._sampleBgColor(st.song.cover);
+      }
       coverEl.style.visibility = nextSrc ? "visible" : "hidden";
       titleEl.textContent = st.song.title || "Без названия";
       artistEl.textContent = st.song.artist || "";
       const pct = st.duration > 0 ? Math.max(0, Math.min(100, (st.position / st.duration) * 100)) : 0;
       fillEl.style.width = `${pct.toFixed(1)}%`;
+      if (thumbEl) thumbEl.style.left = `${pct.toFixed(1)}%`;
+      if (curEl) curEl.textContent = fmtTime(st.position);
+      if (durEl) durEl.textContent = fmtTime(st.duration);
+    },
+
+    _sampleBgColor(coverMd5) {
+      const win = this._pipWin;
+      if (!win || win.closed) return;
+      if (!coverMd5) {
+        win.document.documentElement.style.setProperty("--mp-bg", "#242426");
+        return;
+      }
+      if (this._lastSampledCover === coverMd5) return;
+      this._lastSampledCover = coverMd5;
+      try {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          if (!this._pipWin || this._pipWin.closed || this._lastSampledCover !== coverMd5) return;
+          try {
+            const c = document.createElement("canvas");
+            c.width = 16;
+            c.height = 16;
+            const ctx = c.getContext("2d");
+            ctx.drawImage(img, 0, 0, 16, 16);
+            const data = ctx.getImageData(0, 0, 16, 16).data;
+            let r = 0, g = 0, b = 0, wSum = 0;
+            for (let i = 0; i < data.length; i += 4) {
+              const pr = data[i], pg = data[i + 1], pb = data[i + 2];
+              const max = Math.max(pr, pg, pb), min = Math.min(pr, pg, pb);
+              const sat = max > 0 ? (max - min) / max : 0;
+              const w = 1 + sat * 3;
+              r += pr * w;
+              g += pg * w;
+              b += pb * w;
+              wSum += w;
+            }
+            if (wSum > 0) {
+              r /= wSum; g /= wSum; b /= wSum;
+              // Blend into a deep, rich dark surface tone
+              const tr = Math.round(r * 0.24 + 24 * 0.76);
+              const tg = Math.round(g * 0.24 + 24 * 0.76);
+              const tb = Math.round(b * 0.24 + 26 * 0.76);
+              this._pipWin.document.documentElement.style.setProperty("--mp-bg", `rgb(${tr}, ${tg}, ${tb})`);
+            }
+          } catch {
+            this._pipWin?.document?.documentElement?.style?.setProperty("--mp-bg", "#242426");
+          }
+        };
+        img.onerror = () => {
+          this._pipWin?.document?.documentElement?.style?.setProperty("--mp-bg", "#242426");
+        };
+        img.src = this._CD.dz.coverUrl(coverMd5, 56);
+      } catch {}
     }
   });

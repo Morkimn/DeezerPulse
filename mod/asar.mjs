@@ -431,10 +431,8 @@ e.app.on("web-contents-created",function(_ev,wc){
             overrideBrowserWindowOptions:{
               width:280,
               height:368,
-              minWidth:250,
-              minHeight:330,
-              maxWidth:460,
-              maxHeight:620,
+              minWidth:240,
+              minHeight:175,
               frame:false,
               alwaysOnTop:true,
               autoHideMenuBar:true,
