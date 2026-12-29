@@ -121,6 +121,7 @@ var bridgeUrl="";
 var regKey="HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run";
 var regName="CleanDeezerApp";
 var powerBlockerId=null;
+var miniWin=null;
 
 function readAutostart(cb){
   if(process.platform!=="win32")return cb({enabled:false,minimized:false});
@@ -181,12 +182,23 @@ var srv=http.createServer(function(req,res){
     });
   }
   if(req.method==="GET"&&req.url==="/git-update-check")return update("check");
-  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/titlebar-action"||req.url==="/git-update-apply")){
+  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/titlebar-action"||req.url==="/miniplayer-pin"||req.url==="/git-update-apply")){
     var raw="";
     req.on("data",function(c){raw+=c;if(raw.length>262144)req.destroy();});
     req.on("end",function(){
       var body={};try{body=JSON.parse(raw||"{}");}catch(_){}
       if(req.url==="/git-update-apply")return update(body.restore?"restore":"apply",body.target);
+      if(req.url==="/miniplayer-pin"){
+        var pinned=Boolean(body.pinned);
+        try{
+          if(miniWin&&!miniWin.isDestroyed()){
+            miniWin.setAlwaysOnTop(pinned,"floating");
+          }
+          res.writeHead(200,{"Content-Type":"application/json"});
+          res.end(JSON.stringify({ok:Boolean(miniWin&&!miniWin.isDestroyed()),pinned:pinned}));
+        }catch(_){res.writeHead(500);res.end();}
+        return;
+      }
       if(req.url==="/titlebar-action"){
         var tbAct=String(body.action||"");
         var tbCode="";
@@ -417,16 +429,19 @@ e.app.on("web-contents-created",function(_ev,wc){
           return {
             action:"allow",
             overrideBrowserWindowOptions:{
-              width:356,
-              height:158,
-              useContentSize:true,
-              minWidth:280,
-              minHeight:130,
+              width:280,
+              height:368,
+              minWidth:250,
+              minHeight:330,
+              maxWidth:460,
+              maxHeight:620,
+              frame:false,
               alwaysOnTop:true,
               autoHideMenuBar:true,
               maximizable:false,
               minimizable:false,
-              backgroundColor:"#141415",
+              resizable:true,
+              backgroundColor:"#242426",
               title:"Deezer · Мини-плеер"
             }
           };
@@ -436,6 +451,8 @@ e.app.on("web-contents-created",function(_ev,wc){
     };
     wc.on("did-create-window",function(childWin,details){
       if(details&&(details.frameName==="cd-miniplayer"||details.url==="about:blank")){
+        miniWin=childWin;
+        childWin.on("closed",function(){if(miniWin===childWin)miniWin=null;});
         try{
           childWin.setMenuBarVisibility(false);
           childWin.setAlwaysOnTop(true,"floating");
