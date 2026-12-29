@@ -1,24 +1,44 @@
 # DeezerPulse
 
-Чистый, лёгкий и безопасный модульный мод для официального **Deezer Desktop (Windows 11 / 10)** + фоновый **Discord Rich Presence**.
+A lightweight client mod + Discord Rich Presence for the official Deezer Desktop app on Windows.
 
-Без сторонних бинарников `app.asar`, без автоподгрузки удалённого кода, без доступа к кукам и ARL-токену.
+I built this because I wanted a few quality-of-life fixes (proper volume curve, graphic EQ, synced lyrics, cleaner UI, Discord RPC) without replacing `app.asar` with random prebuilt binaries or running huge obfuscated scripts. Everything is plain JS, local-only, and easy to inspect.
 
-## Основные возможности
+## Screenshots
 
-* **Окно настроек в меню профиля** (клик по аватару → **Настройки мода** или `Alt + M`) — адаптивная светлая/тёмная тема в тон Deezer, живой поиск по настройкам.
-* **Адаптивная верхняя панель окна (`titlebar`)** — автоматически подстраивается под светлую/тёмную тему Deezer и тёмный экран текстов.
-* **Аудио, кроссфейд и 10-полосный графический эквалайзер** — живая SVG-кривая, пресеты (`Flat`, `Bass Boost`, `Vocal`, `Electronic`, `Rock`, `Acoustic`), нормализация громкости (`GAIN/LUFS`), бейдж кодека (`FLAC` / `MP3 320` / `MP3 128`), а также встроенное управление прямо в попапе «Качество аудио».
-* **Синхронные тексты песен + экран «Сейчас играет»** — кнопка в нижней панели плеера, выбор приоритета Deezer / LRCLIB, точный и расширенный поиск, подстройка сдвига тайминга (`±0.5с` с запоминанием по треку), экспорт `.lrc`.
-* **Персональные миксы («Моя волна»)** — локальный журнал прослушиваний в IndexedDB, чёрный список «Не рекомендовать» с автопропуском, 4 режима миксов и локальная статистика (7 дней / 30 дней / всё время). Полностью отключаемо в 1 клик.
-* **Оформление и меню** — CSS-пресеты (`AMOLED Black`, `Graphite Studio`), свой пользовательский CSS, компактный сайдбар в стиле Яндекс Музыки, скрытие любых пунктов и целых разделов левого меню.
-* **Мини-плеер поверх окон (Document PiP)** с текущей строкой текста, перенесённые кнопки Лайк/Дизлайк, таймер сна с плавным затуханием, сортировка и поиск дубликатов в плейлистах.
-* **Discord Rich Presence** — запуск/перезапуск/остановка сервиса прямо из UI мода, автостарт вместе с Deezer, настройка отображения, языка, кнопок, таймера паузы и интервала переподключения.
-* **Системные настройки (в стиле PulseSync)** — автозапуск с Windows (в т.ч. свёрнутым), предотвращение сна монитора, DevTools, экспорт/импорт настроек в JSON и площадка локальных плагинов (`mod/plugins/`).
+### Player, adaptive titlebar & audio popup
+![DeezerPulse player and audio popup](docs/screenshots/player-audio.jpg)
 
-## Быстрая установка (Windows)
+### Settings panel (matches Deezer's light/dark theme)
+![DeezerPulse settings](docs/screenshots/settings.jpg)
 
-Требуется **Node.js 22+** (`winget install OpenJS.NodeJS.LTS`) и установленный **Deezer Desktop**.
+### Fullscreen lyrics overlay
+![DeezerPulse fullscreen lyrics](docs/screenshots/lyrics.jpg)
+
+## What's inside
+
+- **Audio & volume**
+  - Logarithmic volume curve (fixes the annoying linear slider where all the quiet range is crammed at the bottom).
+  - 10-band Web Audio graphic equalizer with presets, live curve, and quick controls inside Deezer's audio quality popup.
+  - Crossfade with equal-power smoothing, loudness normalization (`GAIN` / LUFS), and a codec badge (`FLAC`, `MP3 320`, `MP3 128`) in the player bar.
+- **Lyrics & mini-player**
+  - Fullscreen lyrics view using LRCLIB (exact or extended search) with Deezer fallback, per-track timing offset (`±0.5s`), and `.lrc` export.
+  - Document Picture-in-Picture mini-player with live synced lyric line.
+- **UI & navigation**
+  - Settings live right inside your profile dropdown menu (or `Alt+M`), automatically matching Deezer's light/dark theme.
+  - Adaptive Windows titlebar that matches the app background (no more black bar in light mode) + fix for Windows 11 maximized window overflow.
+  - Hide individual sidebar items or whole sections (Library, Playlists), compact sidebar tweaks, AMOLED/Graphite presets, and custom CSS.
+  - Symmetric Like/Dislike buttons in the player transport bar, playlist sorting, duplicate finder, and sleep timer.
+- **Recommendations & stats**
+  - Optional local listening log (IndexedDB), personal mix generator ("My Wave"), track/artist blocklist with auto-skip, and local listening stats. Can be turned off completely with one switch.
+- **Discord Rich Presence**
+  - Background Windows SMTC daemon with start/stop/restart buttons directly in the mod settings, auto-start with Deezer, customizable display mode, buttons, pause timeout, and reconnect interval.
+- **System & plugins**
+  - Windows autostart (optional minimized launch), prevent display sleep, DevTools toggle, JSON settings backup/restore, built-in Git auto-updater tab, and a `mod/plugins/` folder for your own small plugins.
+
+## Install (Windows)
+
+Requires **Node.js 22+** (`winget install OpenJS.NodeJS.LTS`) and **Deezer Desktop**.
 
 ```powershell
 git clone https://github.com/Morkimn/DeezerPulse.git
@@ -26,32 +46,35 @@ cd DeezerPulse
 .\install.ps1
 ```
 
-## Обновление с Git
+Open Deezer, click your profile picture, and hit **Настройки мода** (or press `Alt+M`).
+
+## Update / Uninstall
+
+Updates are checked automatically on launch from the **Updates** tab, or you can update manually:
 
 ```powershell
 .\install.ps1 -Update
-# или:
-npm.cmd run update
 ```
 
-## Удаление мода
+To remove the mod and restore the clean `app.asar`:
 
 ```powershell
 .\install.ps1 -Uninstall
 ```
 
-## Команды разработчика
+## Notes on safety
+
+- Doesn't touch cookies, auth headers, or ARL tokens (`credentials: "omit"` on all external requests).
+- Outgoing requests are restricted to `api.deezer.com`, `lrclib.net`, `listenbrainz.org`, and `127.0.0.1`.
+- The local Electron bridge uses a random per-session token (`X-CD-Token`) and only accepts requests from `deezer.com`.
+- A backup of your original `app.asar` is saved as `app.asar.cd-backup` on first install.
+
+## Dev commands
 
 ```powershell
-npm.cmd test                              # Запустить автотесты
-npm.cmd run mod -- status                 # Проверить статус установки
-npm.cmd run mod -- build                  # Пересобрать бандл (в Deezer нажать Ctrl+R)
-npm.cmd run mod -- create-plugin my-mod   # Создать шаблон локального плагина
-npm.cmd run rpc -- setup --app-id "<ID>"  # Первичная настройка Discord App ID
+npm.cmd test                              # run unit tests
+npm.cmd run mod -- status                 # check install status
+npm.cmd run mod -- build                  # rebuild bundle (then Ctrl+R in Deezer)
+npm.cmd run mod -- create-plugin my-mod   # scaffold a local plugin in mod/plugins/
+npm.cmd run rpc -- setup --app-id "<ID>"  # set your Discord App ID for RPC
 ```
-
-## Безопасность
-
-* Вся логика работает локально; сетевые запросы разрешены только к белому списку доменов (`api.deezer.com`, `lrclib.net`, `listenbrainz.org`, `127.0.0.1`) с `credentials: "omit"`.
-* Локальный Electron-мост защищён случайным одноразовым токеном сессии (`X-CD-Token`) и принимает запросы строго с `deezer.com`.
-* При установке создаётся резервная копия оригинального `app.asar.cd-backup`.
