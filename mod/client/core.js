@@ -63,10 +63,14 @@
       written: null,
       audio: 1,
       sleep: 1,
+      owns(current) {
+        return this.written !== null && (current !== 0 || this.written === 0) &&
+          Math.abs(current - this.written) < 0.011;
+      },
       apply(source, factor, current = CD.dz.state()?.volume) {
         this[source] = Number.isFinite(factor) ? Math.max(0, factor) : 1;
         if (this.batching || !Number.isFinite(current)) return;
-        const owned = this.written !== null && Math.abs(current - this.written) < 0.011;
+        const owned = this.owns(current);
         if (!owned || this.base === null) this.base = current;
         const gain = this.audio * this.sleep;
         const value = Math.min(1, Math.max(0, this.base * gain));

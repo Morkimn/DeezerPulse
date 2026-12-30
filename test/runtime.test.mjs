@@ -278,17 +278,15 @@ test("crossfade survives buffering pause on track change and fades in smoothly",
   st.playing = true;
   a._tick(st);
   assert.equal(a._pendingFadeIn, false);
-  assert.ok(a._fadeInUntil > Date.now());
   assert.ok(st.volume < 0.3);
 
   // After fade-in finishes -> restores original base volume 0.8
-  a._fadeInUntil = Date.now() - 10;
   st.position = 5;
   a._tick(st);
   assert.ok(Math.abs(st.volume - 0.8) < 0.001);
 });
 
-test("overlap crossfade arms shadow deck, starts Track B early, and fades out Track A simultaneously", () => {
+function overlapRuntime({ play = () => Promise.resolve(), next = () => true } = {}) {
   const { cd, st, mod, ctx } = runtime("audio");
   const a = mod("audio");
   a._CD = cd;
@@ -303,7 +301,7 @@ test("overlap crossfade arms shadow deck, starts Track B early, and fades out Tr
     addEventListener(ev, fn) { this._listeners.set(ev, fn); }
     set src(v) { this._src = v; this._listeners.get("canplay")?.(); }
     get src() { return this._src; }
-    play() { shadowPlayed = true; shadowTime = this.currentTime; return Promise.resolve(); }
+    play() { shadowPlayed = true; shadowTime = this.currentTime; return play(); }
     pause() {}
     removeAttribute() {}
     load() {}
@@ -312,22 +310,286 @@ test("overlap crossfade arms shadow deck, starts Track B early, and fades out Tr
   ctx.document.querySelectorAll = (sel) => sel === "audio" ? [mainAudio] : [];
 
   let nextCalled = 0;
-  cd.dz.next = () => { nextCalled++; return true; };
+  cd.dz.next = () => { nextCalled++; return next(); };
+  cd.on("player:state", state => a._tick(state));
 
   st.volume = 0.8;
   st.duration = 120;
   st.position = 113.5; // 6.5s left -> arms shadow deck
-  a._tick(st);
+  cd._samplePlayer();
   assert.ok(a._shadow && a._shadow.ready === true);
   assert.equal(nextCalled, 0);
 
   st.position = 115; // 5.0s left -> triggers true overlap handoff!
-  a._tick(st);
-  assert.equal(nextCalled, 1);
+  cd._samplePlayer();
   assert.equal(shadowPlayed, true);
   assert.equal(shadowTime, 115);
+  a._shadow.audio.currentTime += .06;
+  return { cd, a, st, calls: () => nextCalled };
+}
+
+test("overlap waits for playback and keeps A quiet until B has a duration", async () => {
+  const { cd, a, st, calls } = overlapRuntime();
+  assert.equal(calls(), 0);
+  await Promise.resolve();
+  cd._samplePlayer();
+  assert.equal(calls(), 1);
+  assert.ok(st.volume < .05);
+  Object.assign(st, { song: { id: "2" }, duration: 0, position: 0, playing: false });
+  cd._samplePlayer();
   assert.equal(a._pendingFadeIn, true);
-  a._stopShadowDeck();
+  assert.ok(a._shadow?.fading && st.volume < .05);
+  Object.assign(st, { duration: 8, position: 1.5, playing: true });
+  cd._samplePlayer();
+  assert.ok(Math.abs(st.volume - .8 * Math.SQRT1_2) < .001);
+  st.playing = false;
+  cd._samplePlayer();
+  assert.equal(a._shadow, null);
+  assert.ok(Math.abs(st.volume - .8 * Math.SQRT1_2) < .001);
+  Object.assign(st, { song: { id: "1" }, duration: 120, position: 114, playing: true });
+  cd._samplePlayer();
+  assert.ok(a._shadow?.ready);
+});
+
+test("stale position and late queue index during handoff do not cut off A", async () => {
+  const { cd, a, st } = overlapRuntime();
+  await Promise.resolve();
+  cd._samplePlayer();
+  const copy = a._shadow.audio;
+  st.song = { id: "2" };
+  cd._samplePlayer();
+  assert.equal(a._shadow.audio, copy);
+  assert.ok(st.volume < .05);
+  Object.assign(st, { index: 1, position: .5, duration: 160 });
+  cd._samplePlayer();
+  assert.equal(a._shadow.audio, copy);
+  assert.ok(copy.volume > 0 && st.volume > .05);
+  const main = a._findActiveAudio();
+  Object.assign(main, { volume: .2, currentTime: .5 });
+  cd._samplePlayer();
+  main.currentTime += .06;
+  cd._samplePlayer();
+  assert.ok(!a._shadow.confirmed);
+  main.currentTime += .06;
+  copy.currentTime += .06;
+  cd._samplePlayer();
+  assert.ok(a._shadow.confirmed);
+});
+
+test("resolved play with a stalled media clock cannot trigger next", async () => {
+  const { cd, a, calls } = overlapRuntime();
+  a._shadow.audio.currentTime = 115;
+  await Promise.resolve();
+  cd._samplePlayer();
+  assert.equal(calls(), 0);
+});
+
+test("detached audio is discoverable and the play hook is reversible", () => {
+  const { cd, mod, ctx } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  class Media {
+    tagName = "AUDIO";
+    readyState = 4;
+    currentSrc = "blob:local";
+    play() { this.paused = false; }
+  }
+  ctx.HTMLMediaElement = Media;
+  const original = Media.prototype.play;
+  a._watchPlayback();
+  const main = new Media();
+  main.play();
+  assert.equal(a._findActiveAudio(), main);
+  a._restorePlayback();
+  assert.equal(Media.prototype.play, original);
+});
+
+test("revoking a URL leaves a live MediaSource associated until teardown", () => {
+  const { cd, mod, ctx } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  let revoked = false;
+  ctx.URL = { createObjectURL: () => "blob:test", revokeObjectURL: () => { revoked = true; } };
+  ctx.SourceBuffer = class { appendBuffer() {} };
+  ctx.MediaSource = class { addSourceBuffer() { return new ctx.SourceBuffer(); } };
+  a._installCrossfadeCapture();
+  const source = new ctx.MediaSource();
+  const url = ctx.URL.createObjectURL(source);
+  ctx.URL.revokeObjectURL(url);
+  source.addSourceBuffer("audio/mp4");
+  assert.equal(revoked, true);
+  assert.equal(a._mseUrls.get(url).deref().mimeType, "audio/mp4");
+  a._uninstallCrossfadeCapture();
+  assert.equal(a._mseUrls, null);
+});
+
+test("overlap preserves per-segment offsets after a seek instead of overwriting time zero", async () => {
+  const { cd, ctx, mod, st } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  a._syncEq = a._ensureBadgeMounted = () => {};
+  cd.setSetting("audio:crossfadeSec", 5);
+  const offsets = [], main = { currentSrc: "blob:main", currentTime: 326.28, duration: 331, readyState: 4, paused: false };
+  let open, skips = 0;
+  cd.dz.next = () => { skips++; return true; };
+  ctx.document.querySelectorAll = () => [main];
+  ctx.URL = { createObjectURL: ms => ms.__cdShadow ? "blob:copy" : main.currentSrc, revokeObjectURL() {} };
+  ctx.SourceBuffer = class {
+    timestampOffset = 0;
+    mode = "segments";
+    addEventListener(name, fn) { if (name === "updateend") this.done = fn; }
+    appendBuffer(data) {
+      if (!data[0]) throw Error("rejected");
+      if (this.done) { offsets.push(this.timestampOffset); this.done(); }
+    }
+  };
+  ctx.MediaSource = class {
+    readyState = "open";
+    addEventListener(name, fn) { if (name === "sourceopen") open = fn; }
+    addSourceBuffer() { return new ctx.SourceBuffer(); }
+    endOfStream() {}
+  };
+  ctx.Audio = class {
+    buffered = { length: 1, start: () => offsets[0], end: () => offsets.at(-1) + .84 };
+    set src(value) { open(); }
+    play() { return Promise.resolve(); }
+  };
+  a._installCrossfadeCapture();
+  const source = new ctx.MediaSource();
+  ctx.URL.createObjectURL(source);
+  const sb = source.addSourceBuffer("audio/mp4");
+  assert.throws(() => sb.appendBuffer(new Uint8Array([0])), /rejected/);
+  assert.equal(a._mseUrls.get(main.currentSrc).deref().chunks.length, 0);
+  const starts = Array.from({ length: 31 }, (_, i) => 324.96 + i * (354.82 - 324.96) / 30);
+  for (const t of starts) {
+    sb.timestampOffset = t;
+    sb.appendBuffer(new Uint8Array([1]));
+  }
+  Object.assign(st, { duration: 331, position: 326.28 });
+  a._tick(st);
+  assert.equal(offsets[0], 324.96);
+  assert.deepEqual(offsets, starts);
+  await Promise.resolve();
+  a._shadow.audio.currentTime += .06;
+  a._tick(st);
+  assert.equal(skips, 1);
+  assert.ok(a._shadow.fading);
+  a._uninstallCrossfadeCapture();
+});
+
+test("overlap accepts a late final segment and uses media time despite rounded player duration", async () => {
+  const { cd, ctx, mod, st } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  a._syncEq = a._ensureBadgeMounted = () => {};
+  cd.setSetting("audio:crossfadeSec", 5);
+  const main = { currentSrc: "blob:main", currentTime: 115, duration: 119.5, readyState: 4, paused: false };
+  ctx.document.querySelectorAll = () => [main];
+  const info = { mimeType: "audio/mp4", chunks: [{ data: 117, mode: "segments", offset: 0 }] };
+  a._mseUrls = new Map([[main.currentSrc, new WeakRef(info)]]);
+  let end = 0, finished = 0, skips = 0, open;
+  cd.dz.next = () => { skips++; return true; };
+  ctx.URL = { createObjectURL: () => "blob:copy", revokeObjectURL() {} };
+  ctx.MediaSource = class {
+    readyState = "open";
+    addEventListener(name, fn) { if (name === "sourceopen") open = fn; }
+    addSourceBuffer() {
+      return {
+        addEventListener(name, fn) { if (name === "updateend") this.done = fn; },
+        appendBuffer(value) { end = value; this.done(); }
+      };
+    }
+    endOfStream() { finished++; }
+  };
+  ctx.Audio = class {
+    buffered = { length: 1, start: () => 0, end: () => end };
+    set src(value) { open(); }
+    play() { return Promise.resolve(); }
+  };
+  Object.assign(st, { duration: 120, position: 115 });
+  a._tick(st);
+  assert.equal(finished, 0);
+  assert.equal(skips, 0);
+  assert.match(a._lastTransition, /2\.0 .*4\.5/);
+  assert.match(a._lastTransition, /0\.00–117\.00/);
+  assert.ok(!a._lastTransition.includes("blob:"));
+  info.chunks.push({ data: 119.5, mode: "segments", offset: 0 });
+  a._tick(st);
+  assert.equal(finished, 1);
+  await Promise.resolve();
+  a._shadow.audio.currentTime += .06;
+  a._tick(st);
+  assert.equal(skips, 1);
+  assert.ok(a._shadow.fading);
+});
+
+test("failed shadow playback or refused next leaves A playing normally", async () => {
+  for (const failPlay of [true, false]) {
+    const { cd, a, st, calls } = overlapRuntime({
+      play: () => failPlay ? Promise.reject(Error("blocked")) : Promise.resolve(),
+      next: () => false
+    });
+    await Promise.resolve();
+    cd._samplePlayer();
+    assert.equal(calls(), failPlay ? 0 : 1);
+    assert.equal(a._shadow, null);
+    assert.equal(st.volume, .8);
+  }
+});
+
+test("sleep gain and manual mute apply to both decks", async () => {
+  const { cd, a, st } = overlapRuntime();
+  cd.volume.apply("sleep", .1);
+  await Promise.resolve();
+  cd._samplePlayer();
+  assert.ok(Math.abs(a._shadow.audio.volume - a._computeDeckVolume(.08)) < 1e-6);
+  st.volume = 0;
+  cd._samplePlayer();
+  assert.equal(a._shadow.audio.volume, 0);
+  cd.volume.apply("sleep", 1);
+  cd.volume.apply("audio", 1);
+  assert.equal(st.volume, 0);
+});
+
+test("a stalled play cannot skip a song even after late resolution", async () => {
+  let resolve;
+  const { cd, a, calls } = overlapRuntime({ play: () => new Promise(done => { resolve = done; }) });
+  a._shadow.deadline = Date.now() - 1;
+  cd._samplePlayer();
+  resolve();
+  await Promise.resolve();
+  cd._samplePlayer();
+  assert.equal(calls(), 0);
+  assert.equal(a._shadow, null);
+});
+
+test("missing metadata keeps the old deck fading and honours mute", async () => {
+  const { cd, a, st } = overlapRuntime();
+  await Promise.resolve();
+  cd._samplePlayer();
+  const shadow = a._shadow.audio;
+  const initial = shadow.volume;
+  st.song = null;
+  shadow.currentTime += 2.5;
+  cd._samplePlayer();
+  assert.ok(Math.abs(shadow.volume / initial - Math.SQRT1_2) < .001);
+  st.volume = 0;
+  cd._samplePlayer();
+  assert.equal(shadow.volume, 0);
+  shadow.ended = true;
+  cd._samplePlayer();
+  assert.equal(a._shadow, null);
+});
+
+test("equal-power fade survives the logarithmic media volume setter", () => {
+  const { cd, a, st } = overlapRuntime({ play: () => new Promise(() => {}) });
+  cd.setSetting("audio:crossfadeMode", "fade");
+  const main = a._findActiveAudio();
+  a._media = new Map([[main, () => {}]]);
+  st.position = 117.5;
+  cd._samplePlayer();
+  const ratio = a._computeDeckVolume(st.volume) / a._computeDeckVolume(.8);
+  assert.ok(Math.abs(ratio - Math.SQRT1_2) < .001);
 });
 
 test("local block undo and expiring snooze stay independent", () => {
@@ -371,6 +633,71 @@ test("lyrics cache keys include search mode and support opt-out", async () => {
   cd.setSetting("lyrics:cache", false);
   await lyrics._fetchLrclib(song, "extended");
   assert.equal(requests, 3);
+});
+
+test("lyrics hides native Deezer lyrics button while active and exposes shortcut in overlay", () => {
+  const { cd, ctx, mod } = runtime("lyrics");
+  const lyrics = mod("lyrics");
+  lyrics._CD = cd;
+  const attrs = new Map();
+  const nativeLi = {
+    contains: () => false,
+    setAttribute: (k, v) => attrs.set(k, v),
+    removeAttribute: (k) => attrs.delete(k)
+  };
+  let nativeClicks = 0;
+  const nativeBtn = {
+    id: "",
+    disabled: false,
+    getAttribute: () => null,
+    closest: (sel) => sel === "li" ? nativeLi : null,
+    click: () => { nativeClicks++; }
+  };
+  const customBtn = { id: "cd-player-lyrics-btn", remove() {} };
+  let nativeOverlayVisible = false;
+  const nativeActionBtn = {
+    classList: { toggle: (cls, force) => { if (cls === "show") nativeOverlayVisible = Boolean(force); } }
+  };
+  lyrics._overlay = { querySelector: (sel) => sel === "#cd-lyr-native" ? nativeActionBtn : null, remove() {} };
+  ctx.document.documentElement = { classList: { remove() {}, toggle() {} } };
+  ctx.document.body = { classList: { remove() {}, toggle() {} } };
+  ctx.document.getElementById = (id) => id === "cd-player-lyrics-btn" ? customBtn : null;
+  ctx.document.querySelector = (sel) => sel === '[data-testid="lyrics_button"]' ? nativeBtn : null;
+  ctx.document.querySelectorAll = (sel) => sel === '[data-cd-orig-lyrics="1"]' && attrs.has("data-cd-orig-lyrics") ? [nativeLi] : [];
+
+  lyrics._syncNativeLyricsButton();
+  assert.equal(attrs.get("data-cd-orig-lyrics"), "1");
+  assert.equal(nativeOverlayVisible, true);
+
+  nativeBtn.disabled = true;
+  lyrics._syncNativeLyricsButton();
+  assert.equal(nativeOverlayVisible, false);
+
+  lyrics.teardown(cd);
+  assert.equal(attrs.has("data-cd-orig-lyrics"), false);
+  assert.equal(nativeClicks, 0);
+
+  // Fallback detection by SVG MicrophoneIcon / Russian "Слова" and shared <li> fallback
+  const sharedLi = { contains: (node) => node === customBtn };
+  const btnAttrs = new Map();
+  const micBtn = {
+    id: "",
+    disabled: false,
+    getAttribute: (k) => (k === "aria-label" ? "Показать слова" : null),
+    setAttribute: (k, v) => btnAttrs.set(k, v),
+    removeAttribute: (k) => btnAttrs.delete(k),
+    closest: (sel) => sel === "li" ? sharedLi : null,
+    querySelector: (sel) => sel === "svg" ? { getAttribute: (k) => k === "data-testid" ? "MicrophoneIcon" : null } : null
+  };
+  ctx.document.querySelector = () => null;
+  ctx.document.querySelectorAll = (sel) => {
+    if (sel === 'button, [role="button"]') return [micBtn];
+    if (sel === '[data-cd-orig-lyrics="1"]') return btnAttrs.has("data-cd-orig-lyrics") ? [micBtn] : [];
+    return [];
+  };
+  lyrics._syncNativeLyricsButton();
+  assert.equal(btnAttrs.get("data-cd-orig-lyrics"), "1");
+  assert.equal(nativeOverlayVisible, true);
 });
 
 test("timeline groups active days, excludes skips and filters dates", () => {

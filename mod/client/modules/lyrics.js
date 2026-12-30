@@ -94,6 +94,13 @@
       CD.addStyle(
         "lyrics",
         `
+        [data-cd-orig-lyrics="1"],
+        #page_player [data-testid="lyrics_button"],
+        #page_player button[data-testid*="lyrics" i]:not(#cd-player-lyrics-btn),
+        [data-testid="player_bar"] [data-testid="lyrics_button"],
+        [data-testid="player_bar"] button[data-testid*="lyrics" i]:not(#cd-player-lyrics-btn) {
+          display: none !important;
+        }
         #cd-player-lyrics-btn {
           display: inline-flex;
           align-items: center;
@@ -209,6 +216,8 @@
         .cd-lyr-icon-btn svg { pointer-events: none; }
         .cd-lyr-icon-btn:hover { background: rgba(255, 255, 255, 0.22); }
         .cd-lyr-icon-btn:active { transform: scale(0.94); }
+        #cd-lyr-native { display: none; margin-right: 8px; }
+        #cd-lyr-native.show { display: inline-flex; }
         .cd-lyr-offset-group {
           display: none;
           align-items: center;
@@ -499,6 +508,14 @@
             <span class="cd-lyr-offset-val" id="cd-lyr-off-val">0.0с</span>
             <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-off-plus" title="Текст позже (+0.5с)">+</button>
           </div>
+          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-native" title="Открыть текст Deezer (с пословной синхронизацией)" aria-label="Текст Deezer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+          </button>
           <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-close" title="Закрыть (Esc)" aria-label="Закрыть">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="17" height="17">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -533,6 +550,15 @@
         </div>
         <div class="cd-lyr-right" id="cd-lyr-body"></div>
       `;
+      overlay.querySelector("#cd-lyr-native").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const native = this._findNativeLyrics();
+        this.toggle(false);
+        if (native && !native.disabled && native.getAttribute("aria-disabled") !== "true") {
+          native.click();
+        }
+      });
       overlay.querySelector("#cd-lyr-close").addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -589,6 +615,7 @@
 
       this._injectPlayerButton();
       this._btnObserver = this._CD.on("dom:layout", () => this._injectPlayerButton());
+      this._offTrack = this._CD.on("player:track", () => this._syncNativeLyricsButton());
 
       this._offToggle = CD.on("lyrics:toggle", () => this.toggle());
       this._onKey = (e) => {
@@ -610,8 +637,10 @@
       }
       this._timer?.();
       this._btnObserver?.();
+      this._offTrack?.();
       this._buttonItem?.remove();
       document.getElementById("cd-player-lyrics-btn")?.remove();
+      document.querySelectorAll('[data-cd-orig-lyrics="1"]').forEach((el) => el.removeAttribute("data-cd-orig-lyrics"));
       this._offToggle?.();
       if (this._onKey) document.removeEventListener("keydown", this._onKey);
       document.documentElement.classList.remove("cd-lyrics-lock");
@@ -629,8 +658,76 @@
       CD.tabs.delete("lyrics");
     },
 
+    _findNativeLyrics() {
+      const player = document.getElementById("page_player") || document.querySelector('[data-testid="player_bar"]') || document;
+      const isOurs = (el) =>
+        !el ||
+        el.id === "cd-player-lyrics-btn" ||
+        (typeof el.id === "string" && el.id.startsWith("cd-")) ||
+        Boolean(el.closest?.("#cd-lyrics-overlay, #cd-panel-backdrop"));
+
+      const direct = [
+        player.querySelector('[data-testid="lyrics_button"]'),
+        player.querySelector('[data-testid*="lyrics_button" i]'),
+        player.querySelector('button[data-testid*="lyrics" i], a[data-testid*="lyrics" i], [role="button"][data-testid*="lyrics" i]'),
+        player.querySelector('a[href*="/lyrics" i]')
+      ];
+      for (const el of direct) {
+        if (el && !isOurs(el)) return el;
+      }
+
+      const re = /\b(lyrics?|paroles|letra|songtext|karaoke|microphone|micicon)\b|текст|слова|караоке/i;
+      const controls = player.querySelectorAll?.('button, [role="button"]') || [];
+      for (const el of controls) {
+        if (isOurs(el)) continue;
+        if (el.closest?.('[data-testid="item_title"], [data-testid="item_subtitle"]')) continue;
+        const testId = el.getAttribute?.("data-testid") || "";
+        const aria = el.getAttribute?.("aria-label") || "";
+        const title = el.getAttribute?.("title") || "";
+        const svgEl = el.querySelector?.("svg");
+        const svgTestId = svgEl?.getAttribute?.("data-testid") || el.querySelector?.("[data-testid]")?.getAttribute?.("data-testid") || "";
+        const svgLabel = svgEl?.getAttribute?.("aria-label") || "";
+        const svgTitle = el.querySelector?.("svg title")?.textContent || "";
+        const text = svgEl ? (el.textContent || "").trim() : "";
+        const safeText = text.length <= 32 ? text : "";
+        const hay = `${testId} ${aria} ${title} ${svgTestId} ${svgLabel} ${svgTitle} ${safeText}`;
+        if (re.test(hay)) return el;
+      }
+      return null;
+    },
+
+    _syncNativeActionBtn(native = this._findNativeLyrics()) {
+      const btn = this._overlay?.querySelector("#cd-lyr-native");
+      if (!btn) return;
+      const available = Boolean(
+        native &&
+        !native.disabled &&
+        native.getAttribute?.("aria-disabled") !== "true"
+      );
+      btn.classList.toggle("show", available);
+    },
+
+    _syncNativeLyricsButton() {
+      const native = this._findNativeLyrics();
+      const replacement = document.getElementById("cd-player-lyrics-btn");
+      const toHide = new Set();
+      if (native && replacement && native !== replacement) {
+        const li = native.closest?.("li");
+        const target = (li && !li.contains(replacement)) ? li : native;
+        toHide.add(target);
+      }
+      document.querySelectorAll('[data-cd-orig-lyrics="1"]').forEach((el) => {
+        if (!toHide.has(el)) el.removeAttribute("data-cd-orig-lyrics");
+      });
+      toHide.forEach((el) => el.setAttribute("data-cd-orig-lyrics", "1"));
+      this._syncNativeActionBtn(native);
+    },
+
     _injectPlayerButton() {
-      if (document.getElementById("cd-player-lyrics-btn")) return;
+      if (document.getElementById("cd-player-lyrics-btn")) {
+        this._syncNativeLyricsButton();
+        return;
+      }
       const queueBtn =
         document.querySelector('[data-testid="queue_list_button"]') ||
         document.querySelector('#page_player [aria-label*="Очеред"], #page_player [aria-label*="Queue"]');
@@ -689,6 +786,7 @@
       } else {
         container.insertBefore(btn, refChild);
       }
+      this._syncNativeLyricsButton();
     },
 
     toggle(force) {
@@ -699,7 +797,10 @@
       this._overlay?.classList.toggle("open", this._open);
       document.getElementById("cd-player-lyrics-btn")?.classList.toggle("active", this._open);
       this._CD.syncTheme?.();
-      if (this._open) this._tick(true);
+      if (this._open) {
+        this._syncNativeActionBtn();
+        this._tick(true);
+      }
     },
 
     _getOffset(trackId = this._trackId) {
@@ -890,6 +991,7 @@
         return;
       }
       if (!this._open) return;
+      this._syncNativeActionBtn();
 
       // Update progress bar and play/pause icon
       const fillEl = this._overlay.querySelector("#cd-lyr-progress-fill");
