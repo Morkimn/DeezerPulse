@@ -182,12 +182,24 @@ var srv=http.createServer(function(req,res){
     });
   }
   if(req.method==="GET"&&req.url==="/git-update-check")return update("check");
-  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/titlebar-action"||req.url==="/miniplayer-pin"||req.url==="/git-update-apply")){
+  if(req.method==="POST"&&(req.url==="/autostart"||req.url==="/save-lrc"||req.url==="/open-plugins"||req.url==="/rpc-service"||req.url==="/power-save"||req.url==="/devtools"||req.url==="/titlebar-theme"||req.url==="/titlebar-action"||req.url==="/miniplayer-pin"||req.url==="/git-update-apply"||req.url==="/uninstall-mod")){
     var raw="";
     req.on("data",function(c){raw+=c;if(raw.length>262144)req.destroy();});
     req.on("end",function(){
       var body={};try{body=JSON.parse(raw||"{}");}catch(_){}
       if(req.url==="/git-update-apply")return update(body.restore?"restore":"apply",body.target);
+      if(req.url==="/uninstall-mod"){
+        var uRoot=path.resolve(pluginsDir,"..","..");
+        var uNode=savedNodePath&&fs.existsSync(savedNodePath)?savedNodePath:"node";
+        res.writeHead(200,{"Content-Type":"application/json"});
+        res.end(JSON.stringify({ok:true}));
+        setTimeout(function(){
+          var child=cp.spawn(uNode,[path.join(uRoot,"mod","patcher.mjs"),"uninstall","--deezer",process.execPath,"--relaunch"],{cwd:uRoot,detached:true,stdio:"ignore",windowsHide:true});
+          child.on("error",function(err){console.error(err);});
+          child.unref();
+        },500);
+        return;
+      }
       if(req.url==="/miniplayer-pin"){
         var pinned=Boolean(body.pinned);
         try{

@@ -251,6 +251,46 @@
       ]);
       el.appendChild(optsCard);
 
+      const dangerCard = document.createElement("div");
+      dangerCard.className = "cd-card";
+      dangerCard.innerHTML = `
+        <div class="cd-row">
+          <div class="cd-field-copy">
+            <div class="cd-card-title">Удаление аддона</div>
+            <div class="cd-muted" style="margin-top:4px">Удаляет хук DeezerPulse из app.asar и перезапускает чистый Deezer</div>
+          </div>
+          <button type="button" class="cd-btn secondary" id="cd-upd-uninstall" style="border-color:rgba(255,95,95,0.45);color:#ff6b6b">Удалить мод</button>
+        </div>
+      `;
+      let confirmUninstall = false;
+      let confirmTimer = null;
+      const uninstallBtn = dangerCard.querySelector("#cd-upd-uninstall");
+      uninstallBtn?.addEventListener("click", async () => {
+        if (!confirmUninstall) {
+          confirmUninstall = true;
+          uninstallBtn.textContent = "Точно удалить? Нажмите ещё раз";
+          clearTimeout(confirmTimer);
+          confirmTimer = setTimeout(() => {
+            confirmUninstall = false;
+            uninstallBtn.textContent = "Удалить мод";
+          }, 6000);
+          return;
+        }
+        clearTimeout(confirmTimer);
+        uninstallBtn.disabled = true;
+        uninstallBtn.textContent = "Удаление...";
+        const res = await CD.bridge("/uninstall-mod", { method: "POST", body: {}, timeoutMs: 15000 });
+        if (res?.ok) {
+          CD.toast("Удаление DeezerPulse — Deezer перезапустится без мода…", 5000);
+        } else {
+          confirmUninstall = false;
+          uninstallBtn.disabled = false;
+          uninstallBtn.textContent = "Удалить мод";
+          CD.toast("Не удалось удалить автоматически — запустите .\\install.ps1 -Uninstall", 5000);
+        }
+      });
+      el.appendChild(dangerCard);
+
       if (this._lastUpdateCheck && Date.now() - this._lastUpdateCheck.checkedAt < 60_000) {
         renderStatus(this._lastUpdateCheck, false);
       } else {

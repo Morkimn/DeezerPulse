@@ -165,7 +165,14 @@ async function main() {
     const stopped = await stopDeezerIfRunning();
     const { source } = stripCleanDeezerHook(mainSource);
     await writePatchedAsar(asarPath, asar, source);
-    console.log(`Хук CleanDeezer удалён из ${asarPath}.${stopped ? " Deezer был закрыт — откройте его заново." : ""}`);
+    console.log(`Хук CleanDeezer удалён из ${asarPath}.`);
+    if (args.relaunch) {
+      const child = spawn(deezerExe, [], { detached: true, stdio: "ignore", windowsHide: false });
+      child.unref();
+      console.log("Deezer перезапущен без мода.");
+    } else if (stopped) {
+      console.log("Deezer был закрыт — откройте его заново.");
+    }
     return;
   }
 
