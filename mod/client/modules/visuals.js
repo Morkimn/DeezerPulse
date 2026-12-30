@@ -1,14 +1,27 @@
   const THEME_PRESETS = {
-    default: { label: "Стандартный Deezer", css: "" },
+    default: { label: "Стандартный Deezer", darkOnly: false, css: "" },
     amoled: {
       label: "AMOLED Black (чистый чёрный)",
+      darkOnly: true,
       css: `
-        :root, body {
+        :root, [data-theme="dark"], .chakra-ui-dark, body {
           --background-primary: #000000 !important;
           --background-secondary: #070708 !important;
           --background-elevation: #0d0d0f !important;
+          --background-contrast: #121215 !important;
           --color-background-primary: #000000 !important;
           --color-background-secondary: #070708 !important;
+          --color-background-elevation: #0d0d0f !important;
+          --color-background-contrast: #121215 !important;
+          --tempo-colors-background-primary: #000000 !important;
+          --tempo-colors-background-secondary: #070708 !important;
+          --tempo-colors-background-tertiary: #0d0d0f !important;
+          --tempo-colors-background-elevation: #0d0d0f !important;
+          --tempo-colors-background-contrast: #121215 !important;
+          --tempo-colors-background-neutral-primary-default: #000000 !important;
+          --tempo-colors-background-neutral-secondary-default: #070708 !important;
+          --tempo-colors-background-neutral-tertiary-default: #0d0d0f !important;
+          --chakra-colors-chakra-body-bg: #000000 !important;
         }
         html, body, #dzr-app, #page_content, #page_sidebar, #page_topbar, main {
           background-color: #000000 !important;
@@ -21,13 +34,26 @@
     },
     graphite: {
       label: "Graphite Studio (мягкий тёмный)",
+      darkOnly: true,
       css: `
-        :root, body {
+        :root, [data-theme="dark"], .chakra-ui-dark, body {
           --background-primary: #141415 !important;
           --background-secondary: #19191b !important;
           --background-elevation: #202023 !important;
+          --background-contrast: #26262a !important;
           --color-background-primary: #141415 !important;
           --color-background-secondary: #19191b !important;
+          --color-background-elevation: #202023 !important;
+          --color-background-contrast: #26262a !important;
+          --tempo-colors-background-primary: #141415 !important;
+          --tempo-colors-background-secondary: #19191b !important;
+          --tempo-colors-background-tertiary: #202023 !important;
+          --tempo-colors-background-elevation: #202023 !important;
+          --tempo-colors-background-contrast: #26262a !important;
+          --tempo-colors-background-neutral-primary-default: #141415 !important;
+          --tempo-colors-background-neutral-secondary-default: #19191b !important;
+          --tempo-colors-background-neutral-tertiary-default: #202023 !important;
+          --chakra-colors-chakra-body-bg: #141415 !important;
         }
         html, body, #dzr-app, #page_content, main {
           background-color: #141415 !important;
@@ -50,11 +76,22 @@
     defaultEnabled: true,
 
     _timer: null,
+    _themeObserver: null,
+    _lastNativeDark: null,
     _lastCover: "",
 
     setup(CD) {
       this._CD = CD;
+      this._lastNativeDark = null;
       this._applyStyles();
+
+      if (typeof MutationObserver === "function" && document.documentElement) {
+        this._themeObserver = new MutationObserver(() => this._syncPresetForTheme());
+        this._themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+        if (document.body) {
+          this._themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+        }
+      }
 
       CD.registerTab("appearance", {
         title: "Оформление",
@@ -64,6 +101,7 @@
       });
 
       this._timer = CD.every(2000, st => {
+        this._syncPresetForTheme();
         if (CD.getSetting("visuals:dynamicAccent", true) === false) {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
@@ -78,6 +116,8 @@
 
     teardown(CD) {
       this._timer?.();
+      this._themeObserver?.disconnect();
+      this._themeObserver = null;
       this._sbObserver?.();
       this._sbObserver = null;
       this._clearSidebarMarks();
@@ -89,7 +129,54 @@
       CD.removeStyle("visuals-accent");
       CD.tabs.delete("appearance");
       this._lastCover = "";
+      this._lastNativeDark = null;
       CD.syncTheme?.();
+    },
+
+    _isNativeDarkTheme() {
+      try {
+        const roots = [document.documentElement, document.body].filter(Boolean);
+        for (const el of roots) {
+          const dt = String(el.getAttribute?.("data-theme") || "").toLowerCase();
+          if (dt === "dark") return true;
+          if (dt === "light") return false;
+          const cl = el.classList;
+          if (cl?.contains?.("chakra-ui-dark")) return true;
+          if (cl?.contains?.("chakra-ui-light")) return false;
+        }
+        if (typeof getComputedStyle === "function" && document.body) {
+          const fg = getComputedStyle(document.body).color || "";
+          const m = fg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+          if (m) {
+            const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+            return lum > 140;
+          }
+        }
+      } catch {}
+      return !this._CD?.isLightTheme?.();
+    },
+
+    _applyPreset(notifyIfBlocked = false) {
+      const CD = this._CD;
+      const presetKey = CD.getSetting("visuals:preset", "default");
+      const preset = THEME_PRESETS[presetKey];
+      const dark = this._isNativeDarkTheme();
+      this._lastNativeDark = dark;
+      if (preset?.css && (!preset.darkOnly || dark)) {
+        CD.addStyle("visuals-preset", preset.css);
+      } else {
+        CD.removeStyle("visuals-preset");
+        if (notifyIfBlocked && preset?.darkOnly && !dark) {
+          CD.toast("Включите тёмную тему в меню профиля Deezer — пресет применится автоматически", 5000);
+        }
+      }
+      if (typeof CD.syncTheme === "function") setTimeout(() => CD.syncTheme(), 60);
+    },
+
+    _syncPresetForTheme() {
+      const dark = this._isNativeDarkTheme();
+      if (dark === this._lastNativeDark) return;
+      this._applyPreset(false);
     },
 
     _clearSidebarMarks() {
@@ -201,16 +288,12 @@
         CD.removeStyle("visuals-sidebar");
       }
 
-      const presetKey = CD.getSetting("visuals:preset", "default");
-      const presetCss = THEME_PRESETS[presetKey]?.css || "";
-      if (presetCss) CD.addStyle("visuals-preset", presetCss);
-      else CD.removeStyle("visuals-preset");
+      this._applyPreset(false);
 
       this._applyEditor();
       const customCss = String(CD.getSetting("visuals:customCss", "") || "").trim();
       if (customCss) CD.addStyle("visuals-custom", customCss);
       else CD.removeStyle("visuals-custom");
-      if (typeof CD.syncTheme === "function") setTimeout(() => CD.syncTheme(), 60);
     },
 
     _applyEditor() {
@@ -246,10 +329,10 @@
           key: "visuals:preset",
           type: "select",
           label: "Цветовой пресет",
-          hint: "Применяется поверх родного интерфейса Deezer без ломки вёрстки",
+          hint: "Тёмные пресеты (AMOLED / Graphite) применяются поверх тёмной темы Deezer без ломки вёрстки",
           default: "default",
           options: Object.entries(THEME_PRESETS).map(([value, p]) => ({ value, label: p.label })),
-          onChange: () => this._applyStyles()
+          onChange: () => this._applyPreset(true)
         },
         {
           key: "visuals:compactRows",

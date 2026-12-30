@@ -230,6 +230,30 @@ test("post-update notice persists version and shows once after restart", async (
   assert.ok(toasts.some(t => t.includes("2.4.0") && t.includes("abcdef12") && t.includes("установлено")));
 });
 
+test("dark visual presets do not apply over Deezer light theme and activate in dark theme", () => {
+  const { cd, mod, ctx } = runtime("visuals");
+  const styles = new Map();
+  const toasts = [];
+  cd.addStyle = (id, css) => styles.set(id, css);
+  cd.removeStyle = (id) => styles.delete(id);
+  cd.toast = (msg) => toasts.push(msg);
+
+  let theme = "light";
+  ctx.document.documentElement = { getAttribute: (k) => k === "data-theme" ? theme : null };
+  const visuals = mod("visuals");
+  visuals._CD = cd;
+
+  cd.setSetting("visuals:preset", "amoled");
+  visuals._applyPreset(true);
+  assert.equal(styles.has("visuals-preset"), false);
+  assert.ok(toasts.some(t => t.includes("тёмную тему")));
+
+  theme = "dark";
+  visuals._syncPresetForTheme();
+  assert.equal(styles.has("visuals-preset"), true);
+  assert.ok(styles.get("visuals-preset").includes("--tempo-colors-background-primary: #000000"));
+});
+
 test("local block undo and expiring snooze stay independent", () => {
   const { cd, mod } = runtime("reco");
   const reco = mod("reco");
