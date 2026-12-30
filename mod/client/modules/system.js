@@ -5,11 +5,15 @@
     defaultEnabled: true,
 
     _bootUpdateTimer: null,
+    _pollUpdateTimer: null,
+    _noticeTimer: null,
+    _pendingUpdateTarget: null,
     _lastUpdateCheck: null,
 
     setup(CD) {
       this._CD = CD;
       this._run = Symbol();
+      this._pendingUpdateTarget = null;
       if (CD.getSetting("system:preventSleep", false)) {
         CD.bridge("/power-save", { method: "POST", body: { enabled: true } });
       }
@@ -32,19 +36,54 @@
         render: (el) => this._renderUpdates(el)
       });
 
+      this._showPostUpdateNotice();
+
       if (CD.getSetting("system:checkUpdatesOnBoot", true) !== false) {
         this._bootUpdateTimer = setTimeout(() => this._checkAndMaybeAutoUpdate(), 4000);
+        this._scheduleUpdatePoll();
       }
+    },
+
+    _scheduleUpdatePoll() {
+      clearTimeout(this._pollUpdateTimer);
+      const run = this._run;
+      if (!run) return;
+      this._pollUpdateTimer = setTimeout(async () => {
+        if (this._run !== run) return;
+        await this._checkAndMaybeAutoUpdate();
+        if (this._run === run) this._scheduleUpdatePoll();
+      }, 10 * 60 * 1000);
     },
 
     teardown(CD) {
       this._run = null;
+      this._pendingUpdateTarget = null;
       this._offUpdate?.();
+      this._offUpdate = null;
       clearTimeout(this._bootUpdateTimer);
+      clearTimeout(this._pollUpdateTimer);
+      clearTimeout(this._noticeTimer);
       if (CD.getSetting("system:preventSleep", false)) CD.bridge("/power-save", { method: "POST", body: { enabled: false } });
       CD.tabs.delete("system");
       CD.tabs.delete("plugins-sec");
       CD.tabs.delete("updates");
+    },
+
+    _showPostUpdateNotice() {
+      const CD = this._CD;
+      const notice = CD.getSetting("system:justUpdated", null);
+      if (!notice || typeof notice !== "object") return;
+      CD.setSetting("system:justUpdated", null);
+      if (notice.at && Date.now() - notice.at > 15 * 60 * 1000) return;
+      const run = this._run;
+      const ver = notice.version || CD.version;
+      const sha = notice.sha ? ` (${notice.sha})` : "";
+      const text = notice.restore
+        ? "Предыдущая версия DeezerPulse восстановлена"
+        : `Обновление DeezerPulse v${ver}${sha} установлено`;
+      this._noticeTimer = setTimeout(() => {
+        if (this._run === run) CD.toast(text, 6000);
+      }, 1200);
     },
 
     async _checkUpdates() {
@@ -56,6 +95,8 @@
     async _applyUpdate(restore = false, info = this._lastUpdateCheck) {
       if (!this._run || this._applying) return false;
       this._offUpdate?.();
+      this._offUpdate = null;
+      this._pendingUpdateTarget = null;
       this._applying = true;
       const CD = this._CD;
       const res = await CD.bridge("/git-update-apply", { method: "POST", body: { target: info?.target, restore }, timeoutMs: 48000 });
@@ -65,10 +106,17 @@
         return false;
       }
       if (restore) CD.setSetting("system:autoUpdate", false);
+      CD.setSetting("system:justUpdated", {
+        version: res.version || info?.version || CD.version,
+        sha: res.sha || info?.remoteSha || "",
+        mode: res.mode || "reload",
+        restore: Boolean(restore),
+        at: Date.now()
+      });
       if (res.mode === "relaunch") {
-        CD.toast("Запущена установка с перезапуском Deezer…", 4000);
+        CD.toast("Обновление загружено — перезапуск Deezer…", 4000);
       } else {
-        CD.toast(restore ? "Предыдущий интерфейс восстановлен" : "DeezerPulse обновлён — перезагрузка интерфейса...", 2500);
+        CD.toast(restore ? "Предыдущий интерфейс восстановлен — перезагрузка..." : "Обновление загружено — перезапуск мода...", 2500);
         setTimeout(() => location.reload(), 900);
       }
       return true;
@@ -77,22 +125,30 @@
     async _checkAndMaybeAutoUpdate() {
       const CD = this._CD;
       const run = this._run;
+      if (!run || this._applying || !CD.getSetting("system:checkUpdatesOnBoot", true)) return;
       const info = await this._checkUpdates();
-      if (!run || run !== this._run || !CD.getSetting("system:checkUpdatesOnBoot", true)) return;
+      if (!run || run !== this._run || this._applying || !CD.getSetting("system:checkUpdatesOnBoot", true)) return;
       if (!info?.ok || !info.hasUpdate) return;
+      if (info.target && this._pendingUpdateTarget === info.target) return;
+      const countText = info.behind > 0 ? ` (+${info.behind})` : "";
       if (CD.getSetting("system:autoUpdate", true) !== false) {
-        CD.toast(`Найдено обновление DeezerPulse (+${info.behind}) — готово к установке`, 4000);
+        CD.toast(`Найдено обновление DeezerPulse${countText} — установка...`, 4000);
         const current = CD.dz.state();
         if (current?.playing && CD.getSetting("system:waitForTrack", true)) {
+          this._pendingUpdateTarget = info.target || "__pending__";
           CD.toast("Установка после трека или при паузе");
+          this._offUpdate?.();
           this._offUpdate = CD.on("player:state", st => {
             if (!st || (st.playing && st.song?.id === current.song?.id)) return;
-            this._offUpdate();
+            this._offUpdate?.();
+            this._offUpdate = null;
+            this._pendingUpdateTarget = null;
             if (this._run === run && CD.getSetting("system:autoUpdate", true)) this._applyUpdate(false, info);
           });
         } else await this._applyUpdate(false, info);
-      } else {
-        CD.toast(`Доступно обновление DeezerPulse (+${info.behind}): «${info.latestMessage || info.remoteSha}»`, 6000);
+      } else if (this._pendingUpdateTarget !== (info.target || "__notified__")) {
+        this._pendingUpdateTarget = info.target || "__notified__";
+        CD.toast(`Доступно обновление DeezerPulse${countText}: «${info.latestMessage || info.remoteSha}»`, 6000);
       }
     },
 
@@ -178,8 +234,8 @@
         {
           key: "system:checkUpdatesOnBoot",
           type: "toggle",
-          label: "Проверять обновления при запуске Deezer",
-          hint: "Выполняет тихий git fetch при старте приложения",
+          label: "Проверять обновления автоматически",
+          hint: "Выполняет тихий git fetch при запуске Deezer и каждые 10 минут",
           default: true
         },
         {

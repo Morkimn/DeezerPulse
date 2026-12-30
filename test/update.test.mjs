@@ -52,7 +52,10 @@ test("offline Git update, failed build, retry, restore and hook change", async t
   commit();
   const fixed = update("check");
   assert.equal(update("apply", broken.target).ok, false);
-  assert.equal(update("apply", fixed.target).mode, "reload");
+  const applied = update("apply", fixed.target);
+  assert.equal(applied.mode, "reload");
+  assert.equal(applied.sha, fixed.target.slice(0, 8));
+  assert.ok(applied.version);
   assert.notEqual(await read(), original);
   assert.equal(update("check").hasUpdate, false);
   assert.equal(update("restore").ok, true);
@@ -61,6 +64,9 @@ test("offline Git update, failed build, retry, restore and hook change", async t
   await writeFile(join(origin, "mod/asar.mjs"), "// changed");
   commit();
   const hook = update("check");
-  assert.equal(update("apply", hook.target).mode, "relaunch");
+  const relaunched = update("apply", hook.target);
+  assert.equal(relaunched.mode, "relaunch");
+  assert.equal(relaunched.sha, hook.target.slice(0, 8));
+  assert.ok(relaunched.version);
   assert.equal(update("check").hasUpdate, true);
 });

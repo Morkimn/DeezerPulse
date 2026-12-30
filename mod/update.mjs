@@ -70,14 +70,16 @@ async function main(action, target) {
   if (action !== "apply") throw Error("Unknown update action");
   const current = (await installed(bundle)).sha;
   await advance(target);
+  const version = JSON.parse(await readFile(join(root, "package.json"), "utf8")).version;
+  const sha = target.slice(0, 8);
   const hook = !current || await git("diff", "--name-only", current, target, "--", "mod/asar.mjs", "mod/patcher.mjs");
   const { buildBundle } = await import("./build.mjs");
   if (hook) {
     await buildBundle({ validateOnly: true });
-    return { ok: true, mode: "relaunch" };
+    return { ok: true, mode: "relaunch", version, sha };
   }
   await buildBundle();
-  return { ok: true, mode: "reload" };
+  return { ok: true, mode: "reload", version, sha };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

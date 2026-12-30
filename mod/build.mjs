@@ -61,12 +61,14 @@ async function loadFolderPlugins() {
 }
 
 export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false } = {}) {
+  const pkgVersion = JSON.parse(await readFile(join(MOD_ROOT, "..", "package.json"), "utf8")).version;
+  const rev = await revision();
   const parts = [];
   parts.push(
 `// ==UserScript==
 // @name         CleanDeezer
-// @version ${JSON.parse(await readFile(join(MOD_ROOT, "..", "package.json"), "utf8")).version}
-// @revision ${await revision()}
+// @version ${pkgVersion}
+// @revision ${rev}
 // @description  Чистый модульный мод для Deezer Desktop (рекомендации, аудио, тексты, Discord RPC, площадка плагинов)
 // @match        https://www.deezer.com/*
 // @run-at       document-idle
@@ -75,6 +77,8 @@ export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false 
   "use strict";
   if (window.__CLEAN_DEEZER_LOADED__) return;
   window.__CLEAN_DEEZER_LOADED__ = true;
+  window.__CLEAN_DEEZER_VERSION__ = ${JSON.stringify(pkgVersion)};
+  window.__CLEAN_DEEZER_REVISION__ = ${JSON.stringify(rev)};
 `
   );
 

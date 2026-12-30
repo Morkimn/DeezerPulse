@@ -205,6 +205,31 @@ test("update waits for pause and runs once", async () => {
   assert.equal(calls, 1);
 });
 
+test("post-update notice persists version and shows once after restart", async () => {
+  const { cd, mod } = runtime("system");
+  const system = mod("system");
+  const toasts = [];
+  cd.toast = (msg) => toasts.push(msg);
+  cd.bridge = async (path) => {
+    if (path === "/git-update-apply") return { ok: true, mode: "relaunch", version: "2.4.0", sha: "abcdef12" };
+    return { ok: true, hasUpdate: false };
+  };
+  system._CD = cd;
+  system._run = Symbol();
+  const ok = await system._applyUpdate(false, { target: "abcdef1234567890" });
+  assert.equal(ok, true);
+  const saved = cd.getSetting("system:justUpdated", null);
+  assert.equal(saved.version, "2.4.0");
+  assert.equal(saved.sha, "abcdef12");
+
+  toasts.length = 0;
+  system.setup(cd);
+  assert.equal(cd.getSetting("system:justUpdated", null), null);
+  await new Promise(r => setTimeout(r, 1300));
+  system.teardown(cd);
+  assert.ok(toasts.some(t => t.includes("2.4.0") && t.includes("abcdef12") && t.includes("установлено")));
+});
+
 test("local block undo and expiring snooze stay independent", () => {
   const { cd, mod } = runtime("reco");
   const reco = mod("reco");

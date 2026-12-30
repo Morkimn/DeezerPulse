@@ -44,6 +44,14 @@ I built this because I wanted a few quality-of-life fixes (proper volume curve, 
 
 ## Install (Windows)
 
+### Option 1: One-click `.bat` installer (recommended)
+
+Download **`DeezerPulse-Installer.bat`** from the [latest GitHub Release](https://github.com/Morkimn/DeezerPulse/releases/latest) and run it:
+- Asks where to install the mod (press **Enter** for default `%LOCALAPPDATA%\DeezerPulse`).
+- Automatically checks/installs Git and Node.js 22+ via `winget` if needed, pulls the latest code from GitHub, patches Deezer Desktop, and launches it.
+
+### Option 2: Manual install
+
 Requires **Node.js 22+** (`winget install OpenJS.NodeJS.LTS`) and **Deezer Desktop**.
 
 ```powershell
@@ -56,7 +64,7 @@ Open Deezer, click your profile picture, and hit **Настройки мода**
 
 ## Update / Uninstall
 
-The **Updates** tab checks `origin/main` on startup. By default, automatic installation waits for playback to pause or the track to change. Install from a clean Git checkout on the main branch. A change to the Electron hook requires a restart.
+The **Updates** tab checks `origin/main` on startup and every 10 minutes in the background. When an update is available, DeezerPulse automatically downloads it, rebuilds, restarts/reloads, and shows a notification with the installed version. By default, automatic installation waits for playback to pause or the track to change. Install from a clean Git checkout on the main branch. A change to the Electron hook triggers a full Deezer restart.
 
 If a build fails, the current bundle stays in place. Retry from the Updates tab. Restoring the previous interface turns automatic updates off and leaves Git, the Electron hook and the RPC service unchanged. You can also update manually.
 

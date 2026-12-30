@@ -37,7 +37,8 @@
   const GROUP_ORDER = Object.keys(TAB_LAYOUT);
 
   const CD = (window.CleanDeezer = {
-    version: "2.3.0",
+    version: window.__CLEAN_DEEZER_VERSION__ || "2.3.0",
+    revision: window.__CLEAN_DEEZER_REVISION__ || "",
 
     volume: {
       base: null,
