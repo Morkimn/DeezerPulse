@@ -340,7 +340,7 @@
         render: el => this._renderEq(el)
       });
 
-      this._timer = CD.every(100, st => this._tick(st));
+      this._timer = CD.every(60, st => this._tick(st));
     },
 
     teardown(CD) {
@@ -348,6 +348,7 @@
       CD.volume.apply("audio", 1);
       this._lastTrackId = "";
       this._fadeInUntil = 0;
+      this._pendingFadeIn = false;
       this._badgeWrap?.remove();
       this._badge?.remove();
       this._badgeWrap = null;
@@ -701,14 +702,28 @@
       const targetLufs = Number(CD.getSetting("audio:targetLufs", -14)) || -14;
       const showCodec = CD.getSetting("audio:showCodec", true) !== false;
 
-      // Detect track change -> trigger fade-in if crossfade enabled
+      // Detect track change -> trigger fade-in (including after brief buffering pause)
       if (song.id !== this._lastTrackId) {
+        const hadPrev = Boolean(this._lastTrackId);
         this._lastTrackId = song.id;
-        if (crossfadeSec > 0 && st.playing) {
-          this._fadeInUntil = Date.now() + crossfadeSec * 1000;
+        if (hadPrev && crossfadeSec > 0 && st.position < 2) {
+          if (st.playing) {
+            this._fadeInUntil = Date.now() + crossfadeSec * 1000;
+            this._pendingFadeIn = false;
+          } else {
+            this._fadeInUntil = 0;
+            this._pendingFadeIn = true;
+          }
         } else {
           this._fadeInUntil = 0;
+          this._pendingFadeIn = false;
         }
+      } else if (this._pendingFadeIn && st.playing && crossfadeSec > 0) {
+        this._fadeInUntil = Date.now() + crossfadeSec * 1000;
+        this._pendingFadeIn = false;
+      } else if (crossfadeSec <= 0) {
+        this._pendingFadeIn = false;
+        this._fadeInUntil = 0;
       }
 
       // Compute normalization factor (Deezer GAIN or cached local analysis)
@@ -722,14 +737,19 @@
 
       // Compute crossfade factor
       let fadeMult = 1;
-      if (crossfadeSec > 0 && st.playing && st.duration > crossfadeSec * 2 + 2) {
-        const remaining = st.duration - st.position;
-        if (remaining <= crossfadeSec && remaining >= 0) {
-          const progress = 1 - remaining / crossfadeSec;
-          fadeMult = AudioMath.fadeOutFactor(progress, smooth);
-        } else if (this._fadeInUntil > Date.now()) {
-          const elapsed = crossfadeSec - (this._fadeInUntil - Date.now()) / 1000;
-          fadeMult = AudioMath.fadeInFactor(elapsed / crossfadeSec, smooth);
+      const effFade = crossfadeSec > 0 && st.duration > 4 ? Math.min(crossfadeSec, (st.duration - 2) / 2) : 0;
+      if (effFade > 0) {
+        if (this._pendingFadeIn && !st.playing) {
+          fadeMult = 0.02;
+        } else if (st.playing) {
+          const remaining = st.duration - st.position;
+          if (remaining <= effFade && remaining >= 0) {
+            const progress = 1 - remaining / effFade;
+            fadeMult = Math.max(0.02, AudioMath.fadeOutFactor(progress, smooth));
+          } else if (this._fadeInUntil > Date.now()) {
+            const elapsed = effFade - (this._fadeInUntil - Date.now()) / 1000;
+            fadeMult = Math.max(0.02, AudioMath.fadeInFactor(Math.max(0, elapsed) / effFade, smooth));
+          }
         }
       }
 

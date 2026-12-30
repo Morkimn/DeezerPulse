@@ -254,6 +254,40 @@ test("dark visual presets do not apply over Deezer light theme and activate in d
   assert.ok(styles.get("visuals-preset").includes("--tempo-colors-background-primary: #000000"));
 });
 
+test("crossfade survives buffering pause on track change and fades in smoothly", () => {
+  const { cd, st, mod } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  a._syncEq = a._ensureBadgeMounted = () => {};
+  cd.setSetting("audio:crossfadeSec", 4);
+  st.volume = 0.8;
+  st.duration = 120;
+  st.position = 118; // 2s remaining -> mid fade-out
+  a._tick(st);
+  assert.ok(st.volume < 0.7 && st.volume > 0.01);
+
+  // Track changes while buffering (playing=false)
+  st.song = { id: "2", gain: null };
+  st.position = 0;
+  st.playing = false;
+  a._tick(st);
+  assert.equal(a._pendingFadeIn, true);
+  assert.ok(st.volume < 0.05);
+
+  // Track starts playing -> fade-in begins from low volume
+  st.playing = true;
+  a._tick(st);
+  assert.equal(a._pendingFadeIn, false);
+  assert.ok(a._fadeInUntil > Date.now());
+  assert.ok(st.volume < 0.3);
+
+  // After fade-in finishes -> restores original base volume 0.8
+  a._fadeInUntil = Date.now() - 10;
+  st.position = 5;
+  a._tick(st);
+  assert.ok(Math.abs(st.volume - 0.8) < 0.001);
+});
+
 test("local block undo and expiring snooze stay independent", () => {
   const { cd, mod } = runtime("reco");
   const reco = mod("reco");

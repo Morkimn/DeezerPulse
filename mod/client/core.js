@@ -66,7 +66,7 @@
       apply(source, factor, current = CD.dz.state()?.volume) {
         this[source] = Number.isFinite(factor) ? Math.max(0, factor) : 1;
         if (this.batching || !Number.isFinite(current)) return;
-        const owned = this.written !== null && (current === 0 ? this.written === 0 : Math.abs(current - this.written) < 0.0051);
+        const owned = this.written !== null && Math.abs(current - this.written) < 0.011;
         if (!owned || this.base === null) this.base = current;
         const gain = this.audio * this.sleep;
         const value = Math.min(1, Math.max(0, this.base * gain));
@@ -253,7 +253,7 @@
         this._saving = document.hidden && this.getSetting("system:eco", true);
         const fading = this.modules.get("audio")?.active && this.getSetting("audio:crossfadeSec", 0) > 0;
         try { this._samplePlayer(); } catch (error) { this.diag("player", error); }
-        setTimeout(poll, fading ? 100 : this._saving ? 1000 : 250);
+        setTimeout(poll, fading ? 60 : this._saving ? 1000 : 250);
       };
       poll();
     },
