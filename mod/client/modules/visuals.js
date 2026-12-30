@@ -181,7 +181,7 @@
 
     _clearSidebarMarks() {
       document.querySelectorAll(".cd-brand-badge, .cd-brand-collapsed-wrap").forEach((el) => el.remove());
-      for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav", "data-cd-sb-collapsed", "data-cd-brand-host"]) {
+      for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav", "data-cd-sb-collapsed", "data-cd-brand-host", "data-cd-brand-orig"]) {
         document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
       }
     },
@@ -325,43 +325,31 @@
         return;
       }
 
-      // Expanded sidebar: find the DEEZER logo strictly ABOVE homeLink across document (never limited to <nav>)
-      let brandHost = document.querySelector?.('[data-cd-brand-host="1"]');
-      if (brandHost) {
-        const br = brandHost.getBoundingClientRect();
-        if (!document.contains(brandHost) || br.bottom > homeTop + 6) {
-          brandHost.querySelectorAll(".cd-brand-badge").forEach((el) => el.remove());
-          brandHost.removeAttribute("data-cd-brand-host");
-          brandHost = null;
-        }
-      }
-      if (!brandHost) {
+      // Expanded sidebar: find the DEEZER logo element strictly ABOVE homeLink
+      let origLogo = document.querySelector?.('[data-cd-brand-orig="1"]');
+      if (origLogo && !document.contains(origLogo)) origLogo = null;
+      if (!origLogo) {
         const candidates = document.querySelectorAll("svg, img, [class*='logo' i], [data-testid*='logo' i], [aria-label*='deezer' i]");
         for (const el of candidates) {
-          if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1']")) continue;
+          if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1'], .cd-brand-badge, .cd-brand-collapsed-wrap")) continue;
           if (el === toggleBtn || el.contains(toggleBtn) || toggleBtn?.contains(el)) continue;
           if (el === homeLink || el.contains(homeLink)) continue;
           const r = el.getBoundingClientRect();
-          if (r.width < 50 || r.width > 220 || r.height < 14 || r.height > 64) continue;
+          if (r.width < 45 || r.width > 220 || r.height < 12 || r.height > 64) continue;
           if (r.left < 0 || r.left > 120 || r.right > 240 || r.top < 0 || r.bottom > homeTop + 4) continue;
-          const tag = el.tagName.toLowerCase();
-          let host = (tag === "svg" || tag === "img") ? (el.closest("a") || el.parentElement) : el;
-          if (host && host.getBoundingClientRect().width > 230) host = el.parentElement;
-          if (host && host !== document.body && host !== sidebarZone && !host.contains(toggleBtn) && !host.contains(homeLink)) {
-            brandHost = host;
-            break;
-          }
+          origLogo = el;
+          break;
         }
       }
-      if (brandHost) {
-        brandHost.setAttribute("data-cd-brand-host", "1");
-        brandHost.setAttribute("data-cd-sb-collapsed", "0");
-        if (!brandHost.querySelector(".cd-brand-badge")) {
+      if (origLogo) {
+        origLogo.setAttribute("data-cd-brand-orig", "1");
+        const parent = origLogo.parentElement;
+        if (parent && !parent.querySelector(".cd-brand-badge")) {
           const badge = document.createElement("span");
           badge.className = "cd-brand-badge";
           badge.setAttribute("aria-label", "DeezerPulse");
           badge.innerHTML = heartSvg + '<span class="cd-brand-text">DeezerPulse</span>';
-          brandHost.appendChild(badge);
+          origLogo.insertAdjacentElement("afterend", badge);
         }
       }
     },
@@ -387,8 +375,11 @@
       const yandexSidebar = CD.getSetting("visuals:yandexSidebar", true) !== false;
       const customBrand = CD.getSetting("visuals:customBrand", true) !== false;
       if (!customBrand) {
-        document.querySelectorAll(".cd-brand-badge").forEach((el) => el.remove());
-        document.querySelectorAll("[data-cd-brand-host]").forEach((el) => el.removeAttribute("data-cd-brand-host"));
+        document.querySelectorAll(".cd-brand-badge, .cd-brand-collapsed-wrap").forEach((el) => el.remove());
+        document.querySelectorAll("[data-cd-brand-host], [data-cd-brand-orig]").forEach((el) => {
+          el.removeAttribute("data-cd-brand-host");
+          el.removeAttribute("data-cd-brand-orig");
+        });
       }
       if (cleanSidebar || yandexSidebar || customBrand) {
         let sbCss = "";
@@ -427,17 +418,13 @@
         }
         if (customBrand) {
           sbCss += `
-          [data-cd-brand-host="1"] {
-            background-image: none !important;
-            font-size: 0 !important;
-          }
-          [data-cd-brand-host="1"] > :not(.cd-brand-badge) {
+          [data-cd-brand-orig="1"] {
             display: none !important;
           }
           .cd-brand-badge {
             display: inline-flex !important;
             align-items: center !important;
-            gap: 9px !important;
+            gap: 8px !important;
             color: inherit !important;
             text-decoration: none !important;
             line-height: 1 !important;
@@ -455,18 +442,16 @@
             letter-spacing: -0.025em !important;
             white-space: nowrap !important;
           }
-          [data-cd-sb-collapsed="1"] .cd-brand-text {
+          [data-cd-sb-collapsed="1"] .cd-brand-badge {
             display: none !important;
-          }
-          [data-cd-sb-collapsed="1"] [data-cd-brand-host="1"] {
-            justify-content: center !important;
           }
           .cd-brand-collapsed-wrap {
             display: flex !important;
             align-items: center !important;
             justify-content: center !important;
             width: 100% !important;
-            padding: 12px 0 4px !important;
+            padding: 10px 0 0 !important;
+            margin-bottom: -4px !important;
             text-decoration: none !important;
             flex-shrink: 0 !important;
           }
