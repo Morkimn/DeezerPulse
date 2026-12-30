@@ -405,6 +405,7 @@
           z-index: 2;
           height: 78vh;
           overflow-y: auto;
+          scroll-behavior: auto !important;
           scrollbar-width: none;
           display: flex;
           flex-direction: column;
@@ -424,29 +425,29 @@
           color: #ffffff;
           opacity: 0.22;
           filter: blur(1.4px);
-          transform: scale(0.96);
+          transform: scale(0.95);
           transform-origin: center center;
           will-change: transform, opacity, filter;
           cursor: pointer;
           transition:
-            opacity 520ms cubic-bezier(0.22, 1, 0.36, 1),
-            filter 520ms cubic-bezier(0.22, 1, 0.36, 1),
-            transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
-            text-shadow 520ms cubic-bezier(0.22, 1, 0.36, 1);
+            opacity 650ms cubic-bezier(0.25, 0.8, 0.25, 1),
+            filter 650ms cubic-bezier(0.25, 0.8, 0.25, 1),
+            transform 650ms cubic-bezier(0.25, 0.8, 0.25, 1),
+            text-shadow 650ms cubic-bezier(0.25, 0.8, 0.25, 1);
         }
         .cd-lyr-line.near {
-          opacity: 0.5;
+          opacity: 0.48;
           filter: blur(0.45px);
           transform: scale(0.985);
         }
         .cd-lyr-line:hover {
           opacity: 0.88;
-          filter: none;
+          filter: blur(0px);
           transform: scale(1);
         }
         .cd-lyr-line.active {
           opacity: 1;
-          filter: none;
+          filter: blur(0px);
           transform: scale(1.04);
           text-shadow: 0 4px 24px rgba(255, 255, 255, 0.16);
         }
@@ -939,11 +940,12 @@
       const target = Math.max(0, start + (nodeRect.top - boxRect.top) - (box.clientHeight - nodeRect.height) / 2);
       const delta = target - start;
       if (Math.abs(delta) < 1) return;
-      const duration = 560;
-      const t0 = performance.now();
+      const duration = 700;
+      let t0 = null;
       const step = (now) => {
-        const p = Math.min(1, (now - t0) / duration);
-        const eased = 1 - Math.pow(1 - p, 4);
+        if (t0 === null) t0 = now;
+        const p = Math.max(0, Math.min(1, (now - t0) / duration));
+        const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
         box.scrollTop = start + delta * eased;
         if (p < 1 && this._open) this._scrollRaf = requestAnimationFrame(step);
         else this._scrollRaf = null;
