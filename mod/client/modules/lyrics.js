@@ -129,18 +129,26 @@
         html.cd-lyrics-lock,
         body.cd-lyrics-lock {
           overflow: hidden !important;
+          scrollbar-gutter: auto !important;
+          background: #0e0e10 !important;
+        }
+        html.cd-lyrics-lock::-webkit-scrollbar,
+        body.cd-lyrics-lock::-webkit-scrollbar {
+          display: none !important;
+          width: 0 !important;
+          height: 0 !important;
         }
         #cd-lyrics-overlay {
           position: fixed;
-          inset: 0;
-          width: 100vw;
-          height: 100vh;
+          inset: -2px;
+          width: calc(100% + 4px);
+          height: calc(100% + 4px);
           box-sizing: border-box;
           z-index: 2147483635;
           background: #0e0e10;
           color: #f5f5f7;
           display: none;
-          grid-template-columns: minmax(300px, 44%) 1fr;
+          grid-template-columns: minmax(320px, 44%) 1fr;
           align-items: center;
           gap: 48px;
           padding: 48px 64px;
@@ -243,9 +251,9 @@
         }
         .cd-lyr-cover-box {
           position: relative;
-          width: min(380px, 34vw);
+          width: clamp(300px, min(33vw, 52vh), 500px);
           aspect-ratio: 1;
-          border-radius: 12px;
+          border-radius: 14px;
           overflow: hidden;
           box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
           background: #1b1b1e;
@@ -299,7 +307,7 @@
         .cd-lyr-ctrl-btn:active { transform: scale(0.95); }
 
         .cd-lyr-info {
-          width: min(380px, 34vw);
+          width: clamp(300px, min(33vw, 52vh), 500px);
           text-align: center;
           display: flex;
           flex-direction: column;
@@ -307,7 +315,7 @@
           gap: 4px;
         }
         .cd-lyr-track {
-          font-size: 16px;
+          font-size: clamp(16px, 1.2vw, 20px);
           font-weight: 600;
           line-height: 1.3;
           color: #ffffff;
@@ -317,7 +325,7 @@
           text-overflow: ellipsis;
         }
         .cd-lyr-artist {
-          font-size: 14px;
+          font-size: clamp(14px, 1vw, 17px);
           font-weight: 400;
           color: rgba(255, 255, 255, 0.68);
           max-width: 100%;
@@ -331,7 +339,7 @@
           margin-top: 2px;
         }
         .cd-lyr-progress {
-          width: min(380px, 34vw);
+          width: clamp(300px, min(33vw, 52vh), 500px);
           height: 14px;
           display: flex;
           align-items: center;
@@ -363,37 +371,46 @@
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 24px;
+          gap: 26px;
           padding: 34vh 24px;
-          scroll-behavior: smooth;
           -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
           mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
         }
         .cd-lyr-right::-webkit-scrollbar { display: none; }
         .cd-lyr-line {
-          max-width: 620px;
+          max-width: 660px;
           text-align: center;
-          font-size: clamp(22px, 2.4vw, 32px);
-          line-height: 1.32;
+          font-size: clamp(22px, 2.4vw, 34px);
+          line-height: 1.34;
           font-weight: 700;
           color: #ffffff;
-          opacity: 0.24;
-          filter: blur(1.2px);
+          opacity: 0.22;
+          filter: blur(1.4px);
+          transform: scale(0.96);
+          transform-origin: center center;
+          will-change: transform, opacity, filter;
           cursor: pointer;
-          transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+          transition:
+            opacity 520ms cubic-bezier(0.22, 1, 0.36, 1),
+            filter 520ms cubic-bezier(0.22, 1, 0.36, 1),
+            transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
+            text-shadow 520ms cubic-bezier(0.22, 1, 0.36, 1);
         }
         .cd-lyr-line.near {
-          opacity: 0.48;
-          filter: blur(0.4px);
+          opacity: 0.5;
+          filter: blur(0.45px);
+          transform: scale(0.985);
         }
         .cd-lyr-line:hover {
-          opacity: 0.85;
+          opacity: 0.88;
           filter: none;
+          transform: scale(1);
         }
         .cd-lyr-line.active {
           opacity: 1;
           filter: none;
-          transform: scale(1.03);
+          transform: scale(1.04);
+          text-shadow: 0 4px 24px rgba(255, 255, 255, 0.16);
         }
         .cd-lyr-line.plain {
           opacity: 0.88;
@@ -513,6 +530,12 @@
       });
       prog.addEventListener("pointerup", () => { dragging = false; });
       prog.addEventListener("pointercancel", () => { dragging = false; });
+      overlay.querySelector("#cd-lyr-body")?.addEventListener("wheel", () => {
+        if (this._scrollRaf && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(this._scrollRaf);
+          this._scrollRaf = null;
+        }
+      }, { passive: true });
       document.body.appendChild(overlay);
       this._overlay = overlay;
 
@@ -533,6 +556,10 @@
     },
 
     teardown(CD) {
+      if (this._scrollRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this._scrollRaf);
+        this._scrollRaf = null;
+      }
       this._timer?.();
       this._btnObserver?.();
       this._buttonItem?.remove();
@@ -869,8 +896,36 @@
           n.classList.toggle("near", idx >= 0 && Math.abs(i - idx) === 1);
         });
         if (idx >= 0 && nodes[idx]) {
-          nodes[idx].scrollIntoView({ block: "center", behavior: "smooth" });
+          this._smoothScrollToLine(nodes[idx]);
         }
       }
+    },
+
+    _smoothScrollToLine(node) {
+      const box = this._overlay?.querySelector(".cd-lyr-right");
+      if (!box || typeof requestAnimationFrame !== "function" || typeof performance === "undefined") {
+        node.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        return;
+      }
+      if (this._scrollRaf) {
+        cancelAnimationFrame(this._scrollRaf);
+        this._scrollRaf = null;
+      }
+      const start = box.scrollTop;
+      const boxRect = box.getBoundingClientRect();
+      const nodeRect = node.getBoundingClientRect();
+      const target = Math.max(0, start + (nodeRect.top - boxRect.top) - (box.clientHeight - nodeRect.height) / 2);
+      const delta = target - start;
+      if (Math.abs(delta) < 1) return;
+      const duration = 560;
+      const t0 = performance.now();
+      const step = (now) => {
+        const p = Math.min(1, (now - t0) / duration);
+        const eased = 1 - Math.pow(1 - p, 4);
+        box.scrollTop = start + delta * eased;
+        if (p < 1 && this._open) this._scrollRaf = requestAnimationFrame(step);
+        else this._scrollRaf = null;
+      };
+      this._scrollRaf = requestAnimationFrame(step);
     }
   });
