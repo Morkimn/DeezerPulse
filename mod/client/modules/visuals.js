@@ -102,13 +102,6 @@
 
       this._timer = CD.every(2000, st => {
         this._syncPresetForTheme();
-        if (
-          CD.getSetting("visuals:cleanSidebarHeader", true) !== false ||
-          CD.getSetting("visuals:yandexSidebar", true) !== false ||
-          CD.getSetting("visuals:customBrand", true) !== false
-        ) {
-          this._markSidebarLayout();
-        }
         if (CD.getSetting("visuals:dynamicAccent", true) === false) {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
@@ -119,16 +112,10 @@
         this._lastCover = song.cover;
         this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
       }, true);
-      this._bootMarkTimers = [
-        setTimeout(() => this._markSidebarLayout(), 500),
-        setTimeout(() => this._markSidebarLayout(), 1500)
-      ];
     },
 
     teardown(CD) {
       this._timer?.();
-      (this._bootMarkTimers || []).forEach((t) => clearTimeout(t));
-      this._bootMarkTimers = null;
       this._themeObserver?.disconnect();
       this._themeObserver = null;
       this._sbObserver?.();
@@ -193,184 +180,37 @@
     },
 
     _clearSidebarMarks() {
-      document.querySelectorAll(".cd-brand-badge, .cd-brand-collapsed-wrap").forEach((el) => el.remove());
-      for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav", "data-cd-sb-collapsed", "data-cd-brand-host", "data-cd-brand-orig"]) {
-        document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+      for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav"]) {
+        document.querySelectorAll(`[${attr}="1"]`).forEach((el) => el.removeAttribute(attr));
       }
     },
 
     _markSidebarLayout() {
-      const customBrand = this._CD?.getSetting("visuals:customBrand", true) !== false;
       const btns = document.querySelectorAll("button");
-
-      // Anchor on the sidebar Home item ("Главная" / "Home", present in both expanded and collapsed states)
-      let homeLink = null;
-      for (const a of document.querySelectorAll('a, button, [role="link"]')) {
-        if (a.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
-        const r = a.getBoundingClientRect();
-        if (r.width < 20 || r.height < 20 || r.left < 0 || r.left > 120 || r.top < 25 || r.top > 240) continue;
-        const txt = (a.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-        const aria = (a.getAttribute("aria-label") || a.getAttribute("title") || "").toLowerCase();
-        const href = (a.getAttribute("href") || "").toLowerCase();
-        const isHome =
-          txt === "главная" ||
-          txt === "home" ||
-          aria === "главная" ||
-          aria === "home" ||
-          /\/(home)?\/?$/.test(href) ||
-          /\/[a-z]{2}\/?$/.test(href);
-        if (isHome) {
-          homeLink = a;
-          break;
-        }
-      }
-
-      // Walk up from homeLink to find the actual sidebar root (width <= 320, height > 300)
-      let sidebarZone = null;
-      if (homeLink) {
-        let cur = homeLink.parentElement;
-        while (cur && cur !== document.body && cur !== document.documentElement) {
-          const r = cur.getBoundingClientRect();
-          if (r.width > 40 && r.width <= 340 && r.left < 40 && r.height > 260) {
-            sidebarZone = cur;
-          } else if (r.width > 340) {
-            break;
-          }
-          cur = cur.parentElement;
-        }
-      }
-      if (!sidebarZone) {
-        sidebarZone = document.querySelector?.("#page_sidebar") || document.querySelector?.("aside, nav") || null;
-      }
-
-      const homeTop = homeLink ? homeLink.getBoundingClientRect().top : 140;
-      const sbRect = sidebarZone ? sidebarZone.getBoundingClientRect() : null;
-      let isCollapsed = Boolean(sbRect && sbRect.width > 0 && sbRect.width < 140);
-      let toggleBtn = null;
-
       for (const b of btns) {
         if (b.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
-        const r = b.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0 || r.left > 280 || r.top > homeTop + 10) continue;
-        const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.getAttribute("data-testid") || ""} ${b.textContent || ""}`.toLowerCase();
-
-        // Hide old sidebar Back/Forward history arrows (now in Windows titlebar)
-        const isNavArrow =
-          lbl.includes("назад") ||
-          lbl.includes("вперёд") ||
-          lbl.includes("вперед") ||
-          lbl.includes("back") ||
-          lbl.includes("forward") ||
-          lbl.includes("previous page") ||
-          lbl.includes("next page") ||
-          lbl.includes("предыдущ") ||
-          lbl.includes("следующ");
-        if (isNavArrow) {
-          b.setAttribute("data-cd-sb-arrows", "1");
-          const p = b.parentElement;
-          if (p && p.querySelectorAll("button").length <= 3 && p.getBoundingClientRect().height < 64) {
-            p.setAttribute("data-cd-sb-arrows", "1");
-          }
-          continue;
-        }
-
+        const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.textContent || ""}`.toLowerCase();
         const isToggleLabel =
           lbl.includes("свернуть") ||
           lbl.includes("развернуть") ||
           lbl.includes("collapse") ||
-          lbl.includes("expand") ||
-          lbl.includes("sidebar") ||
-          lbl.includes("боков");
-        if (isToggleLabel) {
-          toggleBtn = b;
-          if (lbl.includes("развернуть") || lbl.includes("expand")) isCollapsed = true;
-          b.setAttribute("data-cd-sb-toggle", "1");
-          if (b.parentElement && b.parentElement !== document.body) {
-            b.parentElement.setAttribute("data-cd-sb-header", "1");
-          }
-        }
-      }
-
-      if (sidebarZone) {
-        sidebarZone.setAttribute("data-cd-sb-zone", "1");
-        sidebarZone.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
-
-        // Also catch unlabeled top-left 2-arrow history rows strictly above homeLink
-        for (const el of sidebarZone.querySelectorAll("div, section")) {
-          if (el.getAttribute("data-cd-sb-arrows") === "1") continue;
-          const er = el.getBoundingClientRect();
-          if (er.bottom > homeTop + 4 || er.height <= 0 || er.height > 54) continue;
-          const subBtns = [...el.children].filter((c) => c.tagName === "BUTTON");
-          if (subBtns.length === 2 && subBtns.every((sb) => !sb.textContent.trim() && sb.querySelector("svg"))) {
-            el.setAttribute("data-cd-sb-arrows", "1");
-          }
-        }
-      }
-
-      // Clean up any stale collapsed-only heart if expanded or disabled
-      if (!customBrand || !isCollapsed) {
-        document.querySelectorAll(".cd-brand-collapsed-wrap").forEach((el) => el.remove());
-      }
-      if (!customBrand) return;
-
-      const heartSvg =
-        '<svg class="cd-brand-heart" viewBox="0 0 104 92" aria-hidden="true">' +
-        '<rect fill="#A238FF" x="4" y="22" width="8.4" height="22" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="15" y="10" width="8.4" height="46" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="26" y="6" width="8.4" height="60" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="37" y="12" width="8.4" height="64" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="48" y="22" width="8.4" height="64" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="59" y="12" width="8.4" height="64" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="70" y="6" width="8.4" height="60" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="81" y="10" width="8.4" height="46" rx="4.2"/>' +
-        '<rect fill="#A238FF" x="92" y="22" width="8.4" height="22" rx="4.2"/>' +
-        '</svg>';
-
-      if (sidebarZone && isCollapsed) {
-        // In collapsed sidebar Deezer removes the DEEZER wordmark; render just the purple heart at top
-        if (!sidebarZone.querySelector(".cd-brand-collapsed-wrap")) {
-          const wrap = document.createElement("a");
-          wrap.className = "cd-brand-collapsed-wrap";
-          wrap.href = "/";
-          wrap.title = "DeezerPulse";
-          wrap.setAttribute("aria-label", "DeezerPulse");
-          wrap.innerHTML = heartSvg;
-          wrap.addEventListener("click", (e) => {
-            if (homeLink) {
-              e.preventDefault();
-              homeLink.click();
+          lbl.includes("expand");
+        if (!isToggleLabel) continue;
+        const r = b.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.left > 240 || r.top > 180) continue;
+        b.setAttribute("data-cd-sb-toggle", "1");
+        const headerRow = b.parentElement;
+        if (headerRow && headerRow !== document.body) {
+          headerRow.setAttribute("data-cd-sb-header", "1");
+          const zone = headerRow.parentElement || headerRow;
+          if (zone && zone !== document.body) {
+            zone.setAttribute("data-cd-sb-zone", "1");
+            // Mark the top history arrows row if it sits right above the logo row
+            const prev = headerRow.previousElementSibling;
+            if (prev && prev.querySelectorAll("button").length >= 2 && prev.getBoundingClientRect().top < 95) {
+              prev.setAttribute("data-cd-sb-arrows", "1");
             }
-          });
-          sidebarZone.prepend(wrap);
-        }
-        return;
-      }
-
-      // Expanded sidebar: find the DEEZER logo element strictly ABOVE homeLink
-      let origLogo = document.querySelector?.('[data-cd-brand-orig="1"]');
-      if (origLogo && !document.contains(origLogo)) origLogo = null;
-      if (!origLogo) {
-        const candidates = document.querySelectorAll("svg, img, [class*='logo' i], [data-testid*='logo' i], [aria-label*='deezer' i]");
-        for (const el of candidates) {
-          if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1'], .cd-brand-badge, .cd-brand-collapsed-wrap")) continue;
-          if (el === toggleBtn || el.contains(toggleBtn) || toggleBtn?.contains(el)) continue;
-          if (el === homeLink || el.contains(homeLink)) continue;
-          const r = el.getBoundingClientRect();
-          if (r.width < 45 || r.width > 220 || r.height < 12 || r.height > 64) continue;
-          if (r.left < 0 || r.left > 120 || r.right > 240 || r.top < 0 || r.bottom > homeTop + 4) continue;
-          origLogo = el;
-          break;
-        }
-      }
-      if (origLogo) {
-        origLogo.setAttribute("data-cd-brand-orig", "1");
-        const parent = origLogo.parentElement;
-        if (parent && !parent.querySelector(".cd-brand-badge")) {
-          const badge = document.createElement("span");
-          badge.className = "cd-brand-badge";
-          badge.setAttribute("aria-label", "DeezerPulse");
-          badge.innerHTML = heartSvg + '<span class="cd-brand-text">DeezerPulse</span>';
-          origLogo.insertAdjacentElement("afterend", badge);
+          }
         }
       }
     },
@@ -394,56 +234,32 @@
 
       const cleanSidebar = CD.getSetting("visuals:cleanSidebarHeader", true) !== false;
       const yandexSidebar = CD.getSetting("visuals:yandexSidebar", true) !== false;
-      const customBrand = CD.getSetting("visuals:customBrand", true) !== false;
-      if (!customBrand) {
-        document.querySelectorAll(".cd-brand-badge, .cd-brand-collapsed-wrap").forEach((el) => el.remove());
-        document.querySelectorAll("[data-cd-brand-host], [data-cd-brand-orig]").forEach((el) => {
-          el.removeAttribute("data-cd-brand-host");
-          el.removeAttribute("data-cd-brand-orig");
-        });
-      }
-      if (cleanSidebar || yandexSidebar || customBrand) {
+      if (cleanSidebar || yandexSidebar) {
         let sbCss = "";
         if (cleanSidebar) {
           sbCss += `
-          [data-cd-sb-zone="1"] {
-            position: relative !important;
-          }
           [data-cd-sb-toggle="1"] {
             opacity: 0 !important;
-            border-radius: 8px !important;
-            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease !important;
-          }
-          [data-cd-sb-collapsed="1"] [data-cd-sb-toggle="1"] {
-            position: absolute !important;
-            top: 10px !important;
-            right: 2px !important;
-            z-index: 6 !important;
-            width: 22px !important;
-            height: 34px !important;
-            min-width: 22px !important;
-            padding: 0 !important;
-            background: rgba(128, 128, 140, 0.22) !important;
-            backdrop-filter: blur(8px) !important;
-          }
-          [data-cd-sb-collapsed="1"] [data-cd-sb-header="1"] {
-            height: 0 !important;
-            min-height: 0 !important;
-            padding: 0 !important;
-            margin: 0 !important;
-            overflow: visible !important;
+            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
           }
           [data-cd-sb-zone="1"]:hover [data-cd-sb-toggle="1"],
           [data-cd-sb-toggle="1"]:hover,
           [data-cd-sb-toggle="1"]:focus-visible {
-            opacity: 0.95 !important;
+            opacity: 0.9 !important;
           }
           `;
         }
         if (yandexSidebar) {
           sbCss += `
           [data-cd-sb-arrows="1"] {
-            display: none !important;
+            padding-top: 2px !important;
+            padding-bottom: 0 !important;
+            margin-bottom: -8px !important;
+            opacity: 0.45 !important;
+            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+          }
+          [data-cd-sb-arrows="1"]:hover {
+            opacity: 1 !important;
           }
           [data-cd-sb-header="1"] {
             padding-top: 6px !important;
@@ -457,51 +273,6 @@
           [data-cd-sb-zone="1"] a[href*="/playlist/"] img,
           [data-cd-sb-zone="1"] a[href*="/loved"] img {
             border-radius: 10px !important;
-          }
-          `;
-        }
-        if (customBrand) {
-          sbCss += `
-          [data-cd-brand-orig="1"] {
-            display: none !important;
-          }
-          .cd-brand-badge {
-            display: inline-flex !important;
-            align-items: center !important;
-            gap: 9px !important;
-            color: inherit !important;
-            text-decoration: none !important;
-            line-height: 1 !important;
-            user-select: none !important;
-          }
-          .cd-brand-heart {
-            width: 28px !important;
-            height: 25px !important;
-            flex-shrink: 0 !important;
-            display: block !important;
-          }
-          .cd-brand-text {
-            font-size: 21px !important;
-            font-weight: 800 !important;
-            letter-spacing: -0.03em !important;
-            white-space: nowrap !important;
-          }
-          [data-cd-sb-collapsed="1"] .cd-brand-badge {
-            display: none !important;
-          }
-          .cd-brand-collapsed-wrap {
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            width: 100% !important;
-            padding: 12px 0 8px !important;
-            margin-bottom: 0 !important;
-            text-decoration: none !important;
-            flex-shrink: 0 !important;
-          }
-          .cd-brand-collapsed-wrap .cd-brand-heart {
-            width: 30px !important;
-            height: 27px !important;
           }
           `;
         }
@@ -580,18 +351,10 @@
           onChange: () => this._applyStyles()
         },
         {
-          key: "visuals:customBrand",
-          type: "toggle",
-          label: "Логотип DeezerPulse в сайдбаре",
-          hint: "Заменяет надпись DEEZER на сердце + DeezerPulse (в свёрнутом сайдбаре — только сердце). Отключите, чтобы вернуть оригинал.",
-          default: true,
-          onChange: () => this._applyStyles()
-        },
-        {
           key: "visuals:yandexSidebar",
           type: "toggle",
           label: "Компактный сайдбар (стиль Яндекс Музыки)",
-          hint: "Убирает дублирующие стрелки из сайдбара (они в верхней полоске окна), подтягивает логотип выше и скругляет обложки",
+          hint: "Подтягивает логотип выше, приглушает стрелки навигации до наведения и скругляет обложки (безопасный CSS без ломки DOM)",
           default: true,
           onChange: () => this._applyStyles()
         },
