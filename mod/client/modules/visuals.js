@@ -105,6 +105,9 @@
         if (CD.getSetting("visuals:cleanSidebarHeader", true) !== false || CD.getSetting("visuals:yandexSidebar", true) !== false) {
           this._markSidebarLayout();
         }
+        if (CD.getSetting("visuals:flowFirst", true) !== false) {
+          this._markFlowFirst();
+        }
         if (CD.getSetting("visuals:dynamicAccent", true) === false) {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
@@ -116,8 +119,8 @@
         this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
       }, true);
       this._bootMarkTimers = [
-        setTimeout(() => this._markSidebarLayout(), 500),
-        setTimeout(() => this._markSidebarLayout(), 1500)
+        setTimeout(() => { this._markSidebarLayout(); this._markFlowFirst(); }, 500),
+        setTimeout(() => { this._markSidebarLayout(); this._markFlowFirst(); }, 1500)
       ];
     },
 
@@ -130,8 +133,10 @@
       this._sbObserver?.();
       this._sbObserver = null;
       this._clearSidebarMarks();
+      this._clearFlowMarks();
       CD.removeStyle("visuals");
       CD.removeStyle("visuals-sidebar");
+      CD.removeStyle("visuals-flow");
       CD.removeStyle("visuals-preset");
       CD.removeStyle("visuals-editor");
       CD.removeStyle("visuals-custom");
@@ -192,6 +197,50 @@
       for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav"]) {
         document.querySelectorAll(`[${attr}="1"]`).forEach((el) => el.removeAttribute(attr));
       }
+    },
+
+    _clearFlowMarks() {
+      for (const attr of ["data-cd-home-rows", "data-cd-flow-row"]) {
+        document.querySelectorAll(`[${attr}="1"]`).forEach((el) => el.removeAttribute(attr));
+      }
+    },
+
+    _markFlowFirst() {
+      if (this._CD?.getSetting("visuals:flowFirst", true) === false) return;
+      const root = document.querySelector?.("#page_content, main") || document;
+      const headings = root.querySelectorAll('h1, h2, h3, [role="heading"], [data-testid*="flow" i]');
+      let flowHeading = null;
+      for (const h of headings) {
+        if (h.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
+        const txt = (h.textContent || "").replace(/\s+/g, " ").trim();
+        const tid = (h.getAttribute?.("data-testid") || "").toLowerCase();
+        if (/^flow(\b|:|\s|—|-|$)/i.test(txt) || tid.includes("flow_section") || tid === "flow") {
+          flowHeading = h;
+          break;
+        }
+      }
+      if (!flowHeading) return;
+      let row = flowHeading.closest("section");
+      if (!row) {
+        let cur = flowHeading.parentElement;
+        while (cur && cur !== document.body && cur !== root) {
+          const p = cur.parentElement;
+          if (p && p.children.length >= 2) {
+            const sibs = [...p.children].filter((c) => c.getBoundingClientRect().height > 100);
+            if (sibs.length >= 2 && cur.getBoundingClientRect().width > 360) {
+              row = cur;
+              break;
+            }
+          }
+          cur = p;
+        }
+      }
+      if (!row || !row.parentElement || row.parentElement === document.body) return;
+      if (typeof getComputedStyle === "function" && getComputedStyle(row).position === "absolute") return;
+      const list = row.parentElement;
+      if (list.children.length < 2) return;
+      list.setAttribute("data-cd-home-rows", "1");
+      row.setAttribute("data-cd-flow-row", "1");
     },
 
     _markSidebarLayout() {
@@ -312,13 +361,39 @@
         CD.addStyle("visuals-sidebar", sbCss);
         this._markSidebarLayout();
         if (!this._sbObserver) {
-          this._sbObserver = this._CD.on("dom:layout", () => this._markSidebarLayout());
+          this._sbObserver = this._CD.on("dom:layout", () => {
+            this._markSidebarLayout();
+            this._markFlowFirst();
+          });
         }
       } else {
         this._sbObserver?.();
         this._sbObserver = null;
         this._clearSidebarMarks();
         CD.removeStyle("visuals-sidebar");
+      }
+
+      const flowFirst = CD.getSetting("visuals:flowFirst", true) !== false;
+      if (flowFirst) {
+        CD.addStyle(
+          "visuals-flow",
+          `
+          [data-cd-home-rows="1"] {
+            display: flex !important;
+            flex-direction: column !important;
+          }
+          [data-cd-flow-row="1"] {
+            order: -1 !important;
+          }
+          `
+        );
+        this._markFlowFirst();
+        if (!this._sbObserver) {
+          this._sbObserver = this._CD.on("dom:layout", () => this._markFlowFirst());
+        }
+      } else {
+        this._clearFlowMarks();
+        CD.removeStyle("visuals-flow");
       }
 
       this._applyPreset(false);
@@ -387,7 +462,15 @@
           key: "visuals:yandexSidebar",
           type: "toggle",
           label: "Компактный сайдбар (стиль Яндекс Музыки)",
-          hint: "Подтягивает логотип выше, приглушает стрелки навигации до наведения и скругляет обложки (безопасный CSS без ломки DOM)",
+          hint: "Подтягивает логотип выше, убирает дублирующие стрелки из сайдбара и скругляет обложки (безопасный CSS без ломки DOM)",
+          default: true,
+          onChange: () => this._applyStyles()
+        },
+        {
+          key: "visuals:flowFirst",
+          type: "toggle",
+          label: "Поднять Flow первой строкой на Главной",
+          hint: "Перемещает блок Flow в самый верх главной страницы через CSS order без ломки DOM",
           default: true,
           onChange: () => this._applyStyles()
         },
