@@ -102,6 +102,13 @@
 
       this._timer = CD.every(2000, st => {
         this._syncPresetForTheme();
+        if (
+          CD.getSetting("visuals:cleanSidebarHeader", true) !== false ||
+          CD.getSetting("visuals:yandexSidebar", true) !== false ||
+          CD.getSetting("visuals:customBrand", true) !== false
+        ) {
+          this._markSidebarLayout();
+        }
         if (CD.getSetting("visuals:dynamicAccent", true) === false) {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
@@ -112,10 +119,16 @@
         this._lastCover = song.cover;
         this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
       }, true);
+      this._bootMarkTimers = [
+        setTimeout(() => this._markSidebarLayout(), 500),
+        setTimeout(() => this._markSidebarLayout(), 1500)
+      ];
     },
 
     teardown(CD) {
       this._timer?.();
+      (this._bootMarkTimers || []).forEach((t) => clearTimeout(t));
+      this._bootMarkTimers = null;
       this._themeObserver?.disconnect();
       this._themeObserver = null;
       this._sbObserver?.();
@@ -301,8 +314,16 @@
       if (!customBrand) return;
 
       const heartSvg =
-        '<svg class="cd-brand-heart" viewBox="0 0 24 24" aria-hidden="true">' +
-        '<path fill="#a238ff" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.9 0 3.63.98 4.5 2.48C12.87 3.98 14.6 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>' +
+        '<svg class="cd-brand-heart" viewBox="0 0 104 92" aria-hidden="true">' +
+        '<rect fill="#A238FF" x="4" y="22" width="8.4" height="22" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="15" y="10" width="8.4" height="46" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="26" y="6" width="8.4" height="60" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="37" y="12" width="8.4" height="64" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="48" y="22" width="8.4" height="64" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="59" y="12" width="8.4" height="64" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="70" y="6" width="8.4" height="60" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="81" y="10" width="8.4" height="46" rx="4.2"/>' +
+        '<rect fill="#A238FF" x="92" y="22" width="8.4" height="22" rx="4.2"/>' +
         '</svg>';
 
       if (sidebarZone && isCollapsed) {
@@ -385,14 +406,37 @@
         let sbCss = "";
         if (cleanSidebar) {
           sbCss += `
+          [data-cd-sb-zone="1"] {
+            position: relative !important;
+          }
           [data-cd-sb-toggle="1"] {
             opacity: 0 !important;
-            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+            border-radius: 8px !important;
+            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease !important;
+          }
+          [data-cd-sb-collapsed="1"] [data-cd-sb-toggle="1"] {
+            position: absolute !important;
+            top: 10px !important;
+            right: 2px !important;
+            z-index: 6 !important;
+            width: 22px !important;
+            height: 34px !important;
+            min-width: 22px !important;
+            padding: 0 !important;
+            background: rgba(128, 128, 140, 0.22) !important;
+            backdrop-filter: blur(8px) !important;
+          }
+          [data-cd-sb-collapsed="1"] [data-cd-sb-header="1"] {
+            height: 0 !important;
+            min-height: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            overflow: visible !important;
           }
           [data-cd-sb-zone="1"]:hover [data-cd-sb-toggle="1"],
           [data-cd-sb-toggle="1"]:hover,
           [data-cd-sb-toggle="1"]:focus-visible {
-            opacity: 0.9 !important;
+            opacity: 0.95 !important;
           }
           `;
         }
@@ -424,22 +468,22 @@
           .cd-brand-badge {
             display: inline-flex !important;
             align-items: center !important;
-            gap: 8px !important;
+            gap: 9px !important;
             color: inherit !important;
             text-decoration: none !important;
             line-height: 1 !important;
             user-select: none !important;
           }
           .cd-brand-heart {
-            width: 24px !important;
-            height: 24px !important;
+            width: 28px !important;
+            height: 25px !important;
             flex-shrink: 0 !important;
             display: block !important;
           }
           .cd-brand-text {
-            font-size: 18px !important;
+            font-size: 21px !important;
             font-weight: 800 !important;
-            letter-spacing: -0.025em !important;
+            letter-spacing: -0.03em !important;
             white-space: nowrap !important;
           }
           [data-cd-sb-collapsed="1"] .cd-brand-badge {
@@ -450,14 +494,14 @@
             align-items: center !important;
             justify-content: center !important;
             width: 100% !important;
-            padding: 10px 0 0 !important;
-            margin-bottom: -4px !important;
+            padding: 12px 0 8px !important;
+            margin-bottom: 0 !important;
             text-decoration: none !important;
             flex-shrink: 0 !important;
           }
           .cd-brand-collapsed-wrap .cd-brand-heart {
-            width: 26px !important;
-            height: 26px !important;
+            width: 30px !important;
+            height: 27px !important;
           }
           `;
         }
