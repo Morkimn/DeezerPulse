@@ -189,6 +189,7 @@
             ? `Последний коммит (${info.remoteSha}): ${info.latestMessage || "обновление"}`
             : `Версия v${info.version} · коммит ${info.localSha || "—"}`;
 
+        const autoOn = CD.getSetting("system:autoUpdate", true) !== false;
         statusCard.innerHTML = `
           <div class="cd-row" style="margin-bottom:12px">
             <div class="cd-field-copy">
@@ -199,6 +200,7 @@
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="cd-btn secondary" id="cd-upd-check">Проверить обновления</button>
+            <button type="button" class="cd-btn ${autoOn ? "" : "secondary"}" id="cd-upd-toggle-auto">Автообновление: ${autoOn ? "ВКЛ" : "ВЫКЛ"}</button>
             ${info.hasUpdate ? `<button type="button" class="cd-btn" id="cd-upd-apply">Обновить сейчас</button>` : ""}
           </div>
         `;
@@ -213,6 +215,20 @@
           renderStatus(null, true);
           const fresh = await this._checkUpdates();
           renderStatus(fresh, false);
+        });
+        statusCard.querySelector("#cd-upd-toggle-auto")?.addEventListener("click", () => {
+          const next = !(CD.getSetting("system:autoUpdate", true) !== false);
+          CD.setSetting("system:autoUpdate", next);
+          if (next) {
+            CD.setSetting("system:checkUpdatesOnBoot", true);
+            this._scheduleUpdatePoll();
+          } else {
+            this._offUpdate?.();
+            this._offUpdate = null;
+            this._pendingUpdateTarget = null;
+          }
+          CD.toast(next ? "Автообновление включено" : "Автообновление выключено");
+          this._renderUpdates(el);
         });
         statusCard.querySelector("#cd-upd-apply")?.addEventListener("click", async (e) => {
           e.currentTarget.disabled = true;
@@ -236,7 +252,14 @@
           type: "toggle",
           label: "Проверять обновления автоматически",
           hint: "Выполняет тихий git fetch при запуске Deezer и каждые 10 минут",
-          default: true
+          default: true,
+          onChange: (val) => {
+            if (val) this._scheduleUpdatePoll();
+            else {
+              clearTimeout(this._bootUpdateTimer);
+              clearTimeout(this._pollUpdateTimer);
+            }
+          }
         },
         {
           key: "system:waitForTrack", type: "toggle", label: "Устанавливать после трека или при паузе", default: true
@@ -246,7 +269,19 @@
           type: "toggle",
           label: "Автоматически обновляться при появлении новой версии",
           hint: "Подтягивает изменения с GitHub, пересобирает бандл и перезагружает мод (или перезапускает Deezer при обновлении хука)",
-          default: true
+          default: true,
+          onChange: (val) => {
+            if (!val) {
+              this._offUpdate?.();
+              this._offUpdate = null;
+              this._pendingUpdateTarget = null;
+            }
+            const btn = statusCard.querySelector("#cd-upd-toggle-auto");
+            if (btn) {
+              btn.textContent = `Автообновление: ${val ? "ВКЛ" : "ВЫКЛ"}`;
+              btn.classList.toggle("secondary", !val);
+            }
+          }
         }
       ]);
       el.appendChild(optsCard);
