@@ -62,7 +62,7 @@ $null = $syncControl.Handle
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Better Deezer RPC — Запуск...'
+$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem 'DeezerPulse RPC — Запуск...'
 $statusItem.Enabled = $false
 
 $trackItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Нет активного трека'
@@ -102,7 +102,7 @@ $quitItem.Add_Click({
 
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
 $notifyIcon.Icon = $activeIcon
-$notifyIcon.Text = 'Better Deezer RPC'
+$notifyIcon.Text = 'DeezerPulse RPC'
 $notifyIcon.ContextMenuStrip = $menu
 $notifyIcon.Visible = $true
 
@@ -138,9 +138,9 @@ $applyState = {
   $tip = if ($state.track -and $state.track.title -and $enabled) {
     if ($state.track.artist) { "Deezer: $($state.track.artist) — $($state.track.title)" } else { "Deezer: $($state.track.title)" }
   } elseif (-not $enabled) {
-    'Better Deezer RPC (выкл.)'
+    'DeezerPulse RPC (выкл.)'
   } else {
-    'Better Deezer RPC'
+    'DeezerPulse RPC'
   }
   if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 62) + '…' }
   $notifyIcon.Text = $tip
