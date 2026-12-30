@@ -763,12 +763,16 @@
           --cd-shadow: rgba(0, 0, 0, 0.52);
           position: fixed;
           inset: 0;
-          z-index: 2147483640;
+          z-index: 2147483646;
           background: rgba(0, 0, 0, 0.56);
           display: none;
           align-items: center;
           justify-content: center;
           font-family: inherit;
+          -webkit-app-region: no-drag !important;
+        }
+        #cd-panel-backdrop * {
+          -webkit-app-region: no-drag !important;
         }
         #cd-panel-backdrop.cd-light,
         #cd-toast-host.cd-light {
@@ -828,8 +832,12 @@
           font-weight: 500;
           line-height: 1.2;
           color: var(--cd-text);
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
-        .cd-head-right { display: flex; align-items: center; gap: 12px; }
+        .cd-head-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; position: relative; z-index: 2; }
         .cd-search-wrap { position: relative; display: flex; align-items: center; }
         .cd-search-wrap svg {
           position: absolute;
@@ -867,11 +875,16 @@
           line-height: 0;
           border-radius: 8px;
           cursor: pointer;
+          flex-shrink: 0;
+          position: relative;
+          z-index: 3;
+          pointer-events: auto !important;
           display: inline-flex;
           align-items: center;
           justify-content: center;
           transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
         }
+        #cd-panel-close svg { pointer-events: none; }
         #cd-panel-close:hover { background: var(--cd-surface-2); color: var(--cd-text); }
 
         .cd-layout {
@@ -1112,7 +1125,7 @@
           position: fixed;
           right: 24px;
           bottom: 100px;
-          z-index: 2147483645;
+          z-index: 2147483647;
           display: flex;
           flex-direction: column;
           gap: 8px;
@@ -1175,9 +1188,17 @@
           </div>
         `;
         bd.addEventListener("click", (e) => {
-          if (e.target === bd) this.closePanel();
+          if (e.target === bd || e.target?.closest?.("#cd-panel-close")) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.closePanel();
+          }
         });
-        bd.querySelector("#cd-panel-close").addEventListener("click", () => this.closePanel());
+        bd.querySelector("#cd-panel-close").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.closePanel();
+        });
         const searchInput = bd.querySelector("#cd-search-input");
         const onSearch = () => {
           this._searchQuery = searchInput.value.trim().toLowerCase();
@@ -1276,7 +1297,11 @@
       if (tabId && this.tabs.has(tabId)) this._activeTab = tabId;
       else if (!this.tabs.has(this._activeTab)) this._activeTab = "modules";
       this._panelOpen = true;
-      document.getElementById("cd-panel-backdrop")?.classList.add("open");
+      const bd = document.getElementById("cd-panel-backdrop");
+      if (bd) {
+        if (bd.nextElementSibling && document.body) document.body.appendChild(bd);
+        bd.classList.add("open");
+      }
       this.renderPanel();
     },
 
