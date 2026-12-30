@@ -189,55 +189,113 @@
     _markSidebarLayout() {
       const customBrand = this._CD?.getSetting("visuals:customBrand", true) !== false;
       const btns = document.querySelectorAll("button");
+      let sidebarZone = document.querySelector?.("#page_sidebar") || document.querySelector?.("nav, aside") || null;
+      let toggleBtn = null;
+      let isCollapsed = false;
+
       for (const b of btns) {
         if (b.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
-        const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.textContent || ""}`.toLowerCase();
+        const r = b.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.left > 260 || r.top > 180) continue;
+        const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.getAttribute("data-testid") || ""} ${b.textContent || ""}`.toLowerCase();
+
+        // Hide old sidebar Back/Forward history arrows (now in Windows titlebar)
+        const isNavArrow =
+          lbl.includes("назад") ||
+          lbl.includes("вперёд") ||
+          lbl.includes("вперед") ||
+          lbl.includes("back") ||
+          lbl.includes("forward") ||
+          lbl.includes("previous page") ||
+          lbl.includes("next page") ||
+          lbl.includes("предыдущ") ||
+          lbl.includes("следующ");
+        if (isNavArrow && r.top < 110 && r.left < 260) {
+          b.setAttribute("data-cd-sb-arrows", "1");
+          const p = b.parentElement;
+          if (p && p.querySelectorAll("button").length <= 3 && p.getBoundingClientRect().height < 64) {
+            p.setAttribute("data-cd-sb-arrows", "1");
+          }
+          continue;
+        }
+
         const isToggleLabel =
           lbl.includes("свернуть") ||
           lbl.includes("развернуть") ||
           lbl.includes("collapse") ||
           lbl.includes("expand");
         if (!isToggleLabel) continue;
-        const r = b.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0 || r.left > 240 || r.top > 180) continue;
+        toggleBtn = b;
         b.setAttribute("data-cd-sb-toggle", "1");
         const headerRow = b.parentElement;
         if (headerRow && headerRow !== document.body) {
           headerRow.setAttribute("data-cd-sb-header", "1");
-          const zone = headerRow.parentElement || headerRow;
-          const isCollapsed = lbl.includes("развернуть") || lbl.includes("expand") || (zone.getBoundingClientRect().width > 0 && zone.getBoundingClientRect().width < 130);
+          const zone = headerRow.closest("#page_sidebar, nav, aside") || headerRow.parentElement || headerRow;
+          sidebarZone = zone;
+          isCollapsed = lbl.includes("развернуть") || lbl.includes("expand") || (zone.getBoundingClientRect().width > 0 && zone.getBoundingClientRect().width < 130);
           headerRow.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
           if (zone && zone !== document.body) {
             zone.setAttribute("data-cd-sb-zone", "1");
             zone.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
-            // Mark the top history arrows row if it sits right above the logo row
             const prev = headerRow.previousElementSibling;
-            if (prev && prev.querySelectorAll("button").length >= 2 && prev.getBoundingClientRect().top < 95) {
+            if (prev && prev.querySelectorAll("button").length >= 2 && prev.getBoundingClientRect().top < 100) {
               prev.setAttribute("data-cd-sb-arrows", "1");
             }
           }
-          if (customBrand) {
-            let brandHost = headerRow.querySelector('[data-cd-brand-host="1"]');
-            if (!brandHost) {
-              brandHost = [...headerRow.children].find((ch) => ch !== b && (ch.tagName === "A" || ch.querySelector?.("a, svg")));
-              if (brandHost && brandHost.tagName !== "A") {
-                const innerLink = brandHost.querySelector("a");
-                if (innerLink) brandHost = innerLink;
-              }
+        }
+      }
+
+      // Also catch unlabeled top-left 2-arrow history rows in the sidebar (top < 65px)
+      if (sidebarZone) {
+        const zRect = sidebarZone.getBoundingClientRect();
+        if (zRect.width > 0 && zRect.width < 130) isCollapsed = true;
+        sidebarZone.setAttribute("data-cd-sb-zone", "1");
+        sidebarZone.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
+
+        for (const el of sidebarZone.querySelectorAll("div, section")) {
+          if (el.getAttribute("data-cd-sb-arrows") === "1") continue;
+          const er = el.getBoundingClientRect();
+          if (er.top > 70 || er.height <= 0 || er.height > 54 || er.left > 240) continue;
+          const subBtns = [...el.children].filter((c) => c.tagName === "BUTTON");
+          if (subBtns.length === 2 && subBtns.every((sb) => !sb.textContent.trim() && sb.querySelector("svg"))) {
+            el.setAttribute("data-cd-sb-arrows", "1");
+          }
+        }
+      }
+
+      if (customBrand) {
+        let brandHost = document.querySelector?.('[data-cd-brand-host="1"]');
+        if (!brandHost || !document.contains(brandHost)) {
+          const searchRoot = sidebarZone || document;
+          // 1) Explicit logo links / testids / aria-labels in top-left sidebar
+          const candidates = searchRoot.querySelectorAll('a[href="/"], a[href="/ru/"], a[href="/us/"], a[href*="/home"], [data-testid*="logo" i], [aria-label*="deezer" i], a, svg');
+          for (const el of candidates) {
+            if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1']")) continue;
+            if (el === toggleBtn || el.contains(toggleBtn)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 16 || r.height < 14 || r.left > 200 || r.top < 0 || r.top > 135) continue;
+            if (el.tagName === "SVG" || el.tagName === "svg") {
+              if (el.closest("button")) continue;
+              brandHost = el.closest("a") || el.parentElement;
+            } else if (el.querySelector?.("svg") || /deezer/i.test(el.textContent || el.getAttribute("aria-label") || "")) {
+              brandHost = el;
             }
-            if (brandHost) {
-              brandHost.setAttribute("data-cd-brand-host", "1");
-              if (!brandHost.querySelector(".cd-brand-badge")) {
-                const badge = document.createElement("span");
-                badge.className = "cd-brand-badge";
-                badge.setAttribute("aria-label", "DeezerPulse");
-                badge.innerHTML =
-                  '<svg class="cd-brand-heart" viewBox="0 0 24 24" aria-hidden="true">' +
-                  '<path fill="#a238ff" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.9 0 3.63.98 4.5 2.48C12.87 3.98 14.6 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>' +
-                  '</svg><span class="cd-brand-text">DeezerPulse</span>';
-                brandHost.appendChild(badge);
-              }
-            }
+            if (brandHost && brandHost !== document.body && !brandHost.contains(toggleBtn)) break;
+            brandHost = null;
+          }
+        }
+        if (brandHost) {
+          brandHost.setAttribute("data-cd-brand-host", "1");
+          brandHost.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
+          if (!brandHost.querySelector(".cd-brand-badge")) {
+            const badge = document.createElement("span");
+            badge.className = "cd-brand-badge";
+            badge.setAttribute("aria-label", "DeezerPulse");
+            badge.innerHTML =
+              '<svg class="cd-brand-heart" viewBox="0 0 24 24" aria-hidden="true">' +
+              '<path fill="#a238ff" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.9 0 3.63.98 4.5 2.48C12.87 3.98 14.6 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>' +
+              '</svg><span class="cd-brand-text">DeezerPulse</span>';
+            brandHost.appendChild(badge);
           }
         }
       }

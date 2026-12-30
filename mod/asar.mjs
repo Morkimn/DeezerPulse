@@ -401,12 +401,15 @@ if(startMinimized){
 function injectTitlebar(wc){
   whenBridgeReady(function(){
     if(!wc||wc.isDestroyed())return;
-    var css="#cd-titlebar-actions{display:flex;align-items:center;right:138px;top:0;height:32px;user-select:none;cursor:default;}"
+    var css="#menu-controls #title{display:none !important;}"
+      +"#menu-controls{left:auto !important;right:230px !important;opacity:1 !important;}"
+      +"[dir='rtl'] #menu-controls{right:auto !important;left:230px !important;}"
+      +"#cd-titlebar-actions{display:flex;align-items:center;right:138px;top:0;height:32px;user-select:none;cursor:default;}"
       +"[dir='rtl'] #cd-titlebar-actions{right:auto;left:138px;}"
-      +"#cd-titlebar-nav{display:flex;align-items:center;left:112px;top:0;height:32px;user-select:none;cursor:default;}"
-      +"[dir='rtl'] #cd-titlebar-nav{left:auto;right:112px;}"
+      +"#cd-titlebar-nav{display:flex;align-items:center;left:6px;top:0;height:32px;user-select:none;cursor:default;}"
+      +"[dir='rtl'] #cd-titlebar-nav{left:auto;right:6px;}"
       +"#cd-titlebar-actions .button{display:flex;justify-content:center;align-items:center;width:46px;height:32px;cursor:default;}"
-      +"#cd-titlebar-nav .button{display:flex;justify-content:center;align-items:center;width:34px;height:32px;cursor:default;}"
+      +"#cd-titlebar-nav .button{display:flex;justify-content:center;align-items:center;width:36px;height:32px;cursor:default;}"
       +"#cd-titlebar-actions .cd-tb-icon,#cd-titlebar-nav .cd-tb-icon{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;opacity:0.85;}"
       +"#cd-titlebar-actions .button:hover .cd-tb-icon,#cd-titlebar-nav .button:hover .cd-tb-icon{opacity:1;}";
     var html="<div class=\\"button\\" id=\\"cd-tb-settings\\" title=\\"Настройки мода (Alt+M)\\" role=\\"button\\" aria-label=\\"Настройки мода\\">"
@@ -416,10 +419,10 @@ function injectTitlebar(wc){
       +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><path d=\\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\\"></path><polyline points=\\"15 3 21 3 21 9\\"></polyline><line x1=\\"10\\" y1=\\"14\\" x2=\\"21\\" y2=\\"3\\"></line></svg>"
       +"</div>";
     var navHtml="<div class=\\"button\\" id=\\"cd-tb-back\\" title=\\"Назад\\" role=\\"button\\" aria-label=\\"Назад\\">"
-      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><polyline points=\\"15 18 9 12 15 6\\"></polyline></svg>"
+      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><line x1=\\"19\\" y1=\\"12\\" x2=\\"5\\" y2=\\"12\\"></line><polyline points=\\"12 19 5 12 12 5\\"></polyline></svg>"
       +"</div>"
       +"<div class=\\"button\\" id=\\"cd-tb-forward\\" title=\\"Вперёд\\" role=\\"button\\" aria-label=\\"Вперёд\\">"
-      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><polyline points=\\"9 18 15 12 9 6\\"></polyline></svg>"
+      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><line x1=\\"5\\" y1=\\"12\\" x2=\\"19\\" y2=\\"12\\"></line><polyline points=\\"12 5 19 12 12 19\\"></polyline></svg>"
       +"</div>";
     var js="(function(){"
       +"var s=document.getElementById('cd-tb-actions-style');"
