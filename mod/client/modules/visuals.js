@@ -102,6 +102,9 @@
 
       this._timer = CD.every(2000, st => {
         this._syncPresetForTheme();
+        if (CD.getSetting("visuals:cleanSidebarHeader", true) !== false || CD.getSetting("visuals:yandexSidebar", true) !== false) {
+          this._markSidebarLayout();
+        }
         if (CD.getSetting("visuals:dynamicAccent", true) === false) {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
@@ -112,10 +115,16 @@
         this._lastCover = song.cover;
         this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
       }, true);
+      this._bootMarkTimers = [
+        setTimeout(() => this._markSidebarLayout(), 500),
+        setTimeout(() => this._markSidebarLayout(), 1500)
+      ];
     },
 
     teardown(CD) {
       this._timer?.();
+      (this._bootMarkTimers || []).forEach((t) => clearTimeout(t));
+      this._bootMarkTimers = null;
       this._themeObserver?.disconnect();
       this._themeObserver = null;
       this._sbObserver?.();
@@ -189,15 +198,47 @@
       const btns = document.querySelectorAll("button");
       for (const b of btns) {
         if (b.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
-        const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.textContent || ""}`.toLowerCase();
+        const r = b.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.left > 260 || r.top > 180) continue;
+        const lbl = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""} ${b.getAttribute("data-testid") || ""} ${b.textContent || ""}`.toLowerCase();
+
+        // Hide duplicate Back/Forward arrows in sidebar (moved to titlebar)
+        const isNavArrow =
+          lbl.includes("назад") ||
+          lbl.includes("вперёд") ||
+          lbl.includes("вперед") ||
+          lbl.includes("back") ||
+          lbl.includes("forward") ||
+          lbl.includes("previous page") ||
+          lbl.includes("next page") ||
+          lbl.includes("предыдущ") ||
+          lbl.includes("следующ");
+        if (isNavArrow && r.top < 110) {
+          b.setAttribute("data-cd-sb-arrows", "1");
+          const p = b.parentElement;
+          if (p && p.querySelectorAll("button").length <= 3 && p.getBoundingClientRect().height < 64) {
+            p.setAttribute("data-cd-sb-arrows", "1");
+          }
+          continue;
+        }
+
         const isToggleLabel =
           lbl.includes("свернуть") ||
           lbl.includes("развернуть") ||
           lbl.includes("collapse") ||
-          lbl.includes("expand");
-        if (!isToggleLabel) continue;
-        const r = b.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0 || r.left > 240 || r.top > 180) continue;
+          lbl.includes("expand") ||
+          lbl.includes("sidebar") ||
+          lbl.includes("боков");
+        const isIconOnlyTopToggle =
+          !isToggleLabel &&
+          !b.textContent.trim() &&
+          b.querySelector("svg") &&
+          r.top < 120 &&
+          r.width <= 44 &&
+          r.height <= 44 &&
+          b.parentElement &&
+          b.parentElement.querySelectorAll("button").length === 1;
+        if (!isToggleLabel && !isIconOnlyTopToggle) continue;
         b.setAttribute("data-cd-sb-toggle", "1");
         const headerRow = b.parentElement;
         if (headerRow && headerRow !== document.body) {
@@ -205,7 +246,6 @@
           const zone = headerRow.parentElement || headerRow;
           if (zone && zone !== document.body) {
             zone.setAttribute("data-cd-sb-zone", "1");
-            // Mark the top history arrows row if it sits right above the logo row
             const prev = headerRow.previousElementSibling;
             if (prev && prev.querySelectorAll("button").length >= 2 && prev.getBoundingClientRect().top < 95) {
               prev.setAttribute("data-cd-sb-arrows", "1");
@@ -252,14 +292,7 @@
         if (yandexSidebar) {
           sbCss += `
           [data-cd-sb-arrows="1"] {
-            padding-top: 2px !important;
-            padding-bottom: 0 !important;
-            margin-bottom: -8px !important;
-            opacity: 0.45 !important;
-            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-          }
-          [data-cd-sb-arrows="1"]:hover {
-            opacity: 1 !important;
+            display: none !important;
           }
           [data-cd-sb-header="1"] {
             padding-top: 6px !important;
