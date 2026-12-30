@@ -288,6 +288,48 @@ test("crossfade survives buffering pause on track change and fades in smoothly",
   assert.ok(Math.abs(st.volume - 0.8) < 0.001);
 });
 
+test("overlap crossfade arms shadow deck, starts Track B early, and fades out Track A simultaneously", () => {
+  const { cd, st, mod, ctx } = runtime("audio");
+  const a = mod("audio");
+  a._CD = cd;
+  a._syncEq = a._ensureBadgeMounted = () => {};
+  cd.setSetting("audio:crossfadeMode", "overlap");
+  cd.setSetting("audio:crossfadeSec", 5);
+
+  let shadowPlayed = false;
+  let shadowTime = -1;
+  ctx.Audio = class MockAudio {
+    constructor() { this.volume = 0; this.currentTime = 0; this.ended = false; this._listeners = new Map(); }
+    addEventListener(ev, fn) { this._listeners.set(ev, fn); }
+    set src(v) { this._src = v; this._listeners.get("canplay")?.(); }
+    get src() { return this._src; }
+    play() { shadowPlayed = true; shadowTime = this.currentTime; return Promise.resolve(); }
+    pause() {}
+    removeAttribute() {}
+    load() {}
+  };
+  const mainAudio = { paused: false, readyState: 4, currentSrc: "https://cdn.example/track1.mp3", currentTime: 115 };
+  ctx.document.querySelectorAll = (sel) => sel === "audio" ? [mainAudio] : [];
+
+  let nextCalled = 0;
+  cd.dz.next = () => { nextCalled++; return true; };
+
+  st.volume = 0.8;
+  st.duration = 120;
+  st.position = 113.5; // 6.5s left -> arms shadow deck
+  a._tick(st);
+  assert.ok(a._shadow && a._shadow.ready === true);
+  assert.equal(nextCalled, 0);
+
+  st.position = 115; // 5.0s left -> triggers true overlap handoff!
+  a._tick(st);
+  assert.equal(nextCalled, 1);
+  assert.equal(shadowPlayed, true);
+  assert.equal(shadowTime, 115);
+  assert.equal(a._pendingFadeIn, true);
+  a._stopShadowDeck();
+});
+
 test("local block undo and expiring snooze stay independent", () => {
   const { cd, mod } = runtime("reco");
   const reco = mod("reco");
