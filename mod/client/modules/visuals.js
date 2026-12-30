@@ -190,12 +190,23 @@
       const customBrand = this._CD?.getSetting("visuals:customBrand", true) !== false;
       const btns = document.querySelectorAll("button");
 
-      // Anchor on the sidebar Home link (present in both expanded and collapsed states)
+      // Anchor on the sidebar Home item ("Главная" / "Home", present in both expanded and collapsed states)
       let homeLink = null;
-      for (const a of document.querySelectorAll('a[href="/"], a[href="/ru/"], a[href="/us/"], a[href="/en/"], a[href*="/home"]')) {
+      for (const a of document.querySelectorAll('a, button, [role="link"]')) {
         if (a.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
         const r = a.getBoundingClientRect();
-        if (r.width >= 20 && r.height >= 20 && r.left >= 0 && r.left < 120 && r.top > 20 && r.top < 240) {
+        if (r.width < 20 || r.height < 20 || r.left < 0 || r.left > 120 || r.top < 25 || r.top > 240) continue;
+        const txt = (a.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        const aria = (a.getAttribute("aria-label") || a.getAttribute("title") || "").toLowerCase();
+        const href = (a.getAttribute("href") || "").toLowerCase();
+        const isHome =
+          txt === "главная" ||
+          txt === "home" ||
+          aria === "главная" ||
+          aria === "home" ||
+          /\/(home)?\/?$/.test(href) ||
+          /\/[a-z]{2}\/?$/.test(href);
+        if (isHome) {
           homeLink = a;
           break;
         }
@@ -314,7 +325,7 @@
         return;
       }
 
-      // Expanded sidebar: find the DEEZER logo strictly ABOVE homeLink inside sidebarZone
+      // Expanded sidebar: find the DEEZER logo strictly ABOVE homeLink across document (never limited to <nav>)
       let brandHost = document.querySelector?.('[data-cd-brand-host="1"]');
       if (brandHost) {
         const br = brandHost.getBoundingClientRect();
@@ -324,18 +335,22 @@
           brandHost = null;
         }
       }
-      if (!brandHost && sidebarZone) {
-        const candidates = sidebarZone.querySelectorAll("svg, img, a, [class*='logo' i], [data-testid*='logo' i]");
+      if (!brandHost) {
+        const candidates = document.querySelectorAll("svg, img, [class*='logo' i], [data-testid*='logo' i], [aria-label*='deezer' i]");
         for (const el of candidates) {
           if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1']")) continue;
           if (el === toggleBtn || el.contains(toggleBtn) || toggleBtn?.contains(el)) continue;
           if (el === homeLink || el.contains(homeLink)) continue;
           const r = el.getBoundingClientRect();
-          if (r.width < 36 || r.height < 14 || r.left > 140 || r.top < 0 || r.bottom > homeTop + 4) continue;
+          if (r.width < 50 || r.width > 220 || r.height < 14 || r.height > 64) continue;
+          if (r.left < 0 || r.left > 120 || r.right > 240 || r.top < 0 || r.bottom > homeTop + 4) continue;
           const tag = el.tagName.toLowerCase();
-          brandHost = (tag === "svg" || tag === "img") ? (el.closest("a, button") || el.parentElement) : el;
-          if (brandHost && brandHost !== sidebarZone && !brandHost.contains(toggleBtn) && !brandHost.contains(homeLink)) break;
-          brandHost = null;
+          let host = (tag === "svg" || tag === "img") ? (el.closest("a") || el.parentElement) : el;
+          if (host && host.getBoundingClientRect().width > 230) host = el.parentElement;
+          if (host && host !== document.body && host !== sidebarZone && !host.contains(toggleBtn) && !host.contains(homeLink)) {
+            brandHost = host;
+            break;
+          }
         }
       }
       if (brandHost) {
