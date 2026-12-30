@@ -35,6 +35,24 @@
     ]
   };
   const GROUP_ORDER = Object.keys(TAB_LAYOUT);
+  const TAB_ICONS = {
+    audio: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>',
+    equalizer: '<line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="2" y1="14" x2="6" y2="14"></line><line x1="10" y1="8" x2="14" y2="8"></line><line x1="18" y1="16" x2="22" y2="16"></line>',
+    lyrics: '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line>',
+    sleep: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>',
+    queues: '<line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line>',
+    mixes: '<path d="M2 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0"></path><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle>',
+    stats: '<line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line>',
+    appearance: '<circle cx="12" cy="12" r="9"></circle><circle cx="9.5" cy="9.5" r="1"></circle><circle cx="14.5" cy="9.5" r="1"></circle><circle cx="9.5" cy="14.5" r="1"></circle><path d="M15 15a2 2 0 1 0 0-4"></path>',
+    "menu-hide": '<rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line>',
+    hotkeys: '<rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="6" y1="9" x2="6.01" y2="9"></line><line x1="10" y1="9" x2="10.01" y2="9"></line><line x1="14" y1="9" x2="14.01" y2="9"></line><line x1="18" y1="9" x2="18.01" y2="9"></line><line x1="7" y1="15" x2="17" y2="15"></line>',
+    system: '<rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line>',
+    rpc: '<rect x="2" y="6" width="20" height="12" rx="3"></rect><line x1="6" y1="12" x2="10" y2="12"></line><line x1="8" y1="10" x2="8" y2="14"></line><circle cx="15.5" cy="11" r="1"></circle><circle cx="17.5" cy="13" r="1"></circle>',
+    modules: '<rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect>',
+    "plugins-sec": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>',
+    updates: '<polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>'
+  };
+  const DEFAULT_TAB_ICON = '<circle cx="12" cy="12" r="3"></circle><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"></path>';
 
   const CD = (window.CleanDeezer = {
     version: window.__CLEAN_DEEZER_VERSION__ || "2.3.0",
@@ -928,11 +946,12 @@
           min-height: 34px;
           display: flex;
           align-items: center;
+          gap: 10px;
           text-align: left;
           background: transparent;
           border: none !important;
           color: var(--cd-text-2);
-          padding: 0 12px 0 16px;
+          padding: 0 12px 0 14px;
           border-radius: 8px;
           font-family: inherit;
           font-size: 14px;
@@ -940,6 +959,20 @@
           cursor: pointer;
           transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
         }
+        .cd-nav-icon {
+          width: 15px;
+          height: 15px;
+          flex-shrink: 0;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          opacity: 0.72;
+          transition: opacity 150ms ease, color 150ms ease;
+        }
+        .cd-nav-icon svg { width: 15px; height: 15px; display: block; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+        .cd-nav-item:hover .cd-nav-icon { opacity: 0.95; }
+        .cd-nav-item.active .cd-nav-icon { opacity: 1; color: #a238ff; }
+        .cd-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .cd-nav-item:hover { background: var(--cd-line); color: var(--cd-text); }
         .cd-nav-item.active {
           background: var(--cd-surface-2);
@@ -1438,7 +1471,8 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "cd-nav-item" + (!this._searchQuery && tab.id === this._activeTab ? " active" : "");
-          btn.textContent = tab.title;
+          const iconSvg = TAB_ICONS[tab.id] || DEFAULT_TAB_ICON;
+          btn.innerHTML = `<span class="cd-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${iconSvg}</svg></span><span class="cd-nav-label">${this.esc(tab.title)}</span>`;
           btn.addEventListener("click", () => {
             this.openPanel(tab.id);
           });

@@ -4,17 +4,6 @@ Lightweight modular client mod and Discord Rich Presence daemon for the official
 
 Plain JavaScript injection without replacing `app.asar` with prebuilt binaries or obfuscated bundles. All settings and optional listening history are stored locally.
 
-## Preview
-
-### Main Interface
-![DeezerPulse main interface](docs/screenshots/home.jpg)
-
-### Settings Panel
-![DeezerPulse settings](docs/screenshots/settings.jpg)
-
-### 10-Band Graphic Equalizer
-![DeezerPulse graphic equalizer](docs/screenshots/equalizer.jpg)
-
 ## Features
 
 - **Audio & volume**
@@ -22,7 +11,7 @@ Plain JavaScript injection without replacing `app.asar` with prebuilt binaries o
   - 10-band Web Audio graphic equalizer with presets, live frequency response curve, and quick controls inside the audio quality popup.
   - Equal-power crossfade, loudness normalization (`GAIN` / LUFS), and a live codec badge (`FLAC`, `MP3 320`, `MP3 128`) in the player bar.
 - **Lyrics & mini-player**
-  - Fullscreen lyrics overlay powered by LRCLIB (exact or extended search) with Deezer fallback, per-track timing offset (`±0.5s`), 7-day local cache, and `.lrc` export.
+  - Fullscreen lyrics overlay powered by LRCLIB (exact or extended search) with Deezer fallback, per-track timing offset (`±0.5s`), and 7-day local cache.
   - Compact frameless mini-player window with live synced lyric line and always-on-top pin toggle.
 - **UI & navigation**
   - Native-looking settings panel accessible from the titlebar gear icon, the profile menu, or `Alt+M`, automatically matching light and dark themes.

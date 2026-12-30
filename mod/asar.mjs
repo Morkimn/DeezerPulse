@@ -218,7 +218,7 @@ var srv=http.createServer(function(req,res){
           tbCode="(function(){var cd=window.CleanDeezer;if(!cd)return;if(cd._panelOpen)cd.closePanel();else cd.openPanel(cd._activeTab);})();";
         }else if(tbAct==="miniplayer"){
           tbCode="(function(){var cd=window.CleanDeezer;if(!cd)return;var m=cd.modules&&cd.modules.get('miniplayer');if(m&&m.active&&typeof m.toggle==='function')m.toggle();else if(cd.toast)cd.toast('Модуль «Мини-плеер» отключён в настройках');})();";
-        }else{
+        }else if(tbAct!=="back"&&tbAct!=="forward"){
           res.writeHead(400);res.end();return;
         }
         try{
@@ -232,7 +232,15 @@ var srv=http.createServer(function(req,res){
           }
           if(target){
             try{target.focus();}catch(_){}
-            target.executeJavaScript(tbCode,true).catch(function(){});
+            if(tbAct==="back"){
+              if(typeof target.canGoBack==="function"&&target.canGoBack())target.goBack();
+              else target.executeJavaScript("history.back()",true).catch(function(){});
+            }else if(tbAct==="forward"){
+              if(typeof target.canGoForward==="function"&&target.canGoForward())target.goForward();
+              else target.executeJavaScript("history.forward()",true).catch(function(){});
+            }else{
+              target.executeJavaScript(tbCode,true).catch(function(){});
+            }
           }
           res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:Boolean(target)}));
         }catch(_){res.writeHead(500);res.end();}
@@ -395,33 +403,54 @@ function injectTitlebar(wc){
     if(!wc||wc.isDestroyed())return;
     var css="#cd-titlebar-actions{display:flex;align-items:center;right:138px;top:0;height:32px;user-select:none;cursor:default;}"
       +"[dir='rtl'] #cd-titlebar-actions{right:auto;left:138px;}"
+      +"#cd-titlebar-nav{display:flex;align-items:center;left:112px;top:0;height:32px;user-select:none;cursor:default;}"
+      +"[dir='rtl'] #cd-titlebar-nav{left:auto;right:112px;}"
       +"#cd-titlebar-actions .button{display:flex;justify-content:center;align-items:center;width:46px;height:32px;cursor:default;}"
-      +"#cd-titlebar-actions .cd-tb-icon{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;opacity:0.9;}"
-      +"#cd-titlebar-actions .button:hover .cd-tb-icon{opacity:1;}";
+      +"#cd-titlebar-nav .button{display:flex;justify-content:center;align-items:center;width:34px;height:32px;cursor:default;}"
+      +"#cd-titlebar-actions .cd-tb-icon,#cd-titlebar-nav .cd-tb-icon{width:15px;height:15px;display:block;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;opacity:0.85;}"
+      +"#cd-titlebar-actions .button:hover .cd-tb-icon,#cd-titlebar-nav .button:hover .cd-tb-icon{opacity:1;}";
     var html="<div class=\\"button\\" id=\\"cd-tb-settings\\" title=\\"Настройки мода (Alt+M)\\" role=\\"button\\" aria-label=\\"Настройки мода\\">"
       +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><circle cx=\\"12\\" cy=\\"12\\" r=\\"3\\"></circle><path d=\\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z\\"></path></svg>"
       +"</div>"
       +"<div class=\\"button\\" id=\\"cd-tb-miniplayer\\" title=\\"Мини-плеер (Alt+P)\\" role=\\"button\\" aria-label=\\"Мини-плеер\\">"
       +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><path d=\\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\\"></path><polyline points=\\"15 3 21 3 21 9\\"></polyline><line x1=\\"10\\" y1=\\"14\\" x2=\\"21\\" y2=\\"3\\"></line></svg>"
       +"</div>";
+    var navHtml="<div class=\\"button\\" id=\\"cd-tb-back\\" title=\\"Назад\\" role=\\"button\\" aria-label=\\"Назад\\">"
+      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><polyline points=\\"15 18 9 12 15 6\\"></polyline></svg>"
+      +"</div>"
+      +"<div class=\\"button\\" id=\\"cd-tb-forward\\" title=\\"Вперёд\\" role=\\"button\\" aria-label=\\"Вперёд\\">"
+      +"<svg class=\\"cd-tb-icon\\" viewBox=\\"0 0 24 24\\"><polyline points=\\"9 18 15 12 9 6\\"></polyline></svg>"
+      +"</div>";
     var js="(function(){"
       +"var s=document.getElementById('cd-tb-actions-style');"
       +"if(!s){s=document.createElement('style');s.id='cd-tb-actions-style';document.head.appendChild(s);}"
       +"s.textContent="+JSON.stringify(css)+";"
-      +"if(document.getElementById('cd-titlebar-actions'))return;"
+      +"var host=document.getElementById('headerbar')||document.body;"
+      +"function send(act){"
+      +"fetch("+JSON.stringify(bridgeUrl)+"+'/titlebar-action',{method:'POST',mode:'cors',credentials:'omit',headers:{'Content-Type':'application/json','X-CD-Token':"+JSON.stringify(bridgeToken)+"},body:JSON.stringify({action:act})}).catch(function(){});"
+      +"}"
+      +"if(!document.getElementById('cd-titlebar-actions')){"
       +"var wrap=document.createElement('div');"
       +"wrap.className='topbar not-draggable';"
       +"wrap.id='cd-titlebar-actions';"
       +"wrap.innerHTML="+JSON.stringify(html)+";"
-      +"var host=document.getElementById('headerbar')||document.body;"
       +"host.appendChild(wrap);"
-      +"function send(act){"
-      +"fetch("+JSON.stringify(bridgeUrl)+"+'/titlebar-action',{method:'POST',mode:'cors',credentials:'omit',headers:{'Content-Type':'application/json','X-CD-Token':"+JSON.stringify(bridgeToken)+"},body:JSON.stringify({action:act})}).catch(function(){});"
-      +"}"
       +"var bSet=document.getElementById('cd-tb-settings');"
       +"var bPip=document.getElementById('cd-tb-miniplayer');"
       +"if(bSet)bSet.addEventListener('click',function(ev){ev.stopPropagation();send('settings');});"
       +"if(bPip)bPip.addEventListener('click',function(ev){ev.stopPropagation();send('miniplayer');});"
+      +"}"
+      +"if(!document.getElementById('cd-titlebar-nav')){"
+      +"var nav=document.createElement('div');"
+      +"nav.className='topbar not-draggable';"
+      +"nav.id='cd-titlebar-nav';"
+      +"nav.innerHTML="+JSON.stringify(navHtml)+";"
+      +"host.appendChild(nav);"
+      +"var bBack=document.getElementById('cd-tb-back');"
+      +"var bFwd=document.getElementById('cd-tb-forward');"
+      +"if(bBack)bBack.addEventListener('click',function(ev){ev.stopPropagation();send('back');});"
+      +"if(bFwd)bFwd.addEventListener('click',function(ev){ev.stopPropagation();send('forward');});"
+      +"}"
       +"})();";
     wc.executeJavaScript(js).catch(function(){});
   });

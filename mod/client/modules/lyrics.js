@@ -154,6 +154,10 @@
           padding: 48px 64px;
           overflow: hidden;
           font-family: inherit;
+          -webkit-app-region: no-drag !important;
+        }
+        #cd-lyrics-overlay * {
+          -webkit-app-region: no-drag !important;
         }
         #cd-lyrics-overlay.open { display: grid; }
         .cd-lyr-bg {
@@ -177,12 +181,15 @@
           position: fixed;
           top: 24px;
           right: 28px;
-          z-index: 3;
+          z-index: 5;
           display: flex;
           align-items: center;
-          gap: 10px;
+          padding: 4px;
+          margin: -4px;
         }
         .cd-lyr-icon-btn {
+          position: relative;
+          z-index: 2;
           width: 36px;
           height: 36px;
           padding: 0;
@@ -195,26 +202,53 @@
           align-items: center;
           justify-content: center;
           cursor: pointer;
+          flex-shrink: 0;
           backdrop-filter: blur(12px);
-          transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+          transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
         }
-        .cd-lyr-icon-btn:hover { background: rgba(255, 255, 255, 0.2); }
-        .cd-lyr-icon-btn:active { transform: scale(0.95); }
+        .cd-lyr-icon-btn svg { pointer-events: none; }
+        .cd-lyr-icon-btn:hover { background: rgba(255, 255, 255, 0.22); }
+        .cd-lyr-icon-btn:active { transform: scale(0.94); }
         .cd-lyr-offset-group {
           display: none;
           align-items: center;
           gap: 2px;
           height: 36px;
-          padding: 0 6px;
+          max-width: 0;
+          padding: 0;
+          margin-right: 0;
           border-radius: 18px;
-          border: 1px solid rgba(255, 255, 255, 0.14);
+          border: 1px solid transparent;
           background: rgba(255, 255, 255, 0.1);
           backdrop-filter: blur(12px);
           color: #ffffff;
           font-size: 12px;
           font-variant-numeric: tabular-nums;
+          opacity: 0;
+          overflow: hidden;
+          white-space: nowrap;
+          pointer-events: none;
+          transform: translateX(18px) scale(0.92);
+          transform-origin: right center;
+          transition:
+            max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+            padding 300ms cubic-bezier(0.22, 1, 0.36, 1),
+            margin-right 300ms cubic-bezier(0.22, 1, 0.36, 1),
+            opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+            transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+            border-color 240ms ease;
         }
         .cd-lyr-offset-group.show { display: inline-flex; }
+        .cd-lyr-actions:hover .cd-lyr-offset-group.show,
+        .cd-lyr-actions:focus-within .cd-lyr-offset-group.show {
+          max-width: 140px;
+          padding: 0 6px;
+          margin-right: 10px;
+          border-color: rgba(255, 255, 255, 0.14);
+          opacity: 1;
+          pointer-events: auto;
+          transform: translateX(0) scale(1);
+        }
         .cd-lyr-offset-btn {
           width: 24px;
           height: 24px;
@@ -226,17 +260,21 @@
           font-size: 15px;
           line-height: 1;
           cursor: pointer;
+          flex-shrink: 0;
           display: inline-flex;
           align-items: center;
           justify-content: center;
+          transition: background-color 140ms ease, transform 120ms ease;
         }
-        .cd-lyr-offset-btn:hover { background: rgba(255, 255, 255, 0.18); }
+        .cd-lyr-offset-btn:hover { background: rgba(255, 255, 255, 0.2); }
+        .cd-lyr-offset-btn:active { transform: scale(0.9); }
         .cd-lyr-offset-val {
-          min-width: 44px;
+          min-width: 46px;
           text-align: center;
           cursor: pointer;
-          opacity: 0.9;
+          opacity: 0.92;
           user-select: none;
+          flex-shrink: 0;
         }
 
         .cd-lyr-left {
@@ -460,16 +498,10 @@
             <span class="cd-lyr-offset-val" id="cd-lyr-off-val">0.0с</span>
             <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-off-plus" title="Текст позже (+0.5с)">+</button>
           </div>
-          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-save" title="Сохранить .lrc" style="display:none">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
-              <path d="M12 3v12"></path>
-              <path d="M7 10l5 5 5-5"></path>
-              <path d="M5 21h14"></path>
-            </svg>
-          </button>
-          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-close" title="Свернуть (Esc)" aria-label="Свернуть">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
-              <polyline points="6 9 12 15 18 9"></polyline>
+          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-close" title="Закрыть (Esc)" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="17" height="17">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
           </button>
         </div>
@@ -500,11 +532,26 @@
         </div>
         <div class="cd-lyr-right" id="cd-lyr-body"></div>
       `;
-      overlay.querySelector("#cd-lyr-close").addEventListener("click", () => this.toggle(false));
-      overlay.querySelector("#cd-lyr-save").addEventListener("click", () => this._saveLrc());
-      overlay.querySelector("#cd-lyr-off-minus").addEventListener("click", () => this._adjustOffset(-0.5));
-      overlay.querySelector("#cd-lyr-off-plus").addEventListener("click", () => this._adjustOffset(0.5));
-      overlay.querySelector("#cd-lyr-off-val").addEventListener("click", () => this._setOffset(0));
+      overlay.querySelector("#cd-lyr-close").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggle(false);
+      });
+      overlay.querySelector("#cd-lyr-off-minus").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._adjustOffset(-0.5);
+      });
+      overlay.querySelector("#cd-lyr-off-plus").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._adjustOffset(0.5);
+      });
+      overlay.querySelector("#cd-lyr-off-val").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._setOffset(0);
+      });
       overlay.querySelector("#cd-lyr-prev").addEventListener("click", () => CD.dz.prev());
       overlay.querySelector("#cd-lyr-next").addEventListener("click", () => CD.dz.next());
       overlay.querySelector("#cd-lyr-playpause").addEventListener("click", () => CD.dz.togglePlay());
@@ -688,27 +735,6 @@
       valEl.textContent = `${off > 0 ? "+" : ""}${off.toFixed(1)}с`;
     },
 
-    async _saveLrc() {
-      if (!this._rawLrc || !this._currentSong) return;
-      const filename = `${this._currentSong.artist} - ${this._currentSong.title}.lrc`;
-      const res = await this._CD.bridge("/save-lrc", {
-        method: "POST",
-        body: { filename, content: this._rawLrc }
-      });
-      if (res?.saved) {
-        this._CD.toast("Текст сохранён: " + res.path);
-      } else if (res === null) {
-        // Fallback browser download
-        const blob = new Blob([this._rawLrc], { type: "text/plain;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
-    },
-
     _parseLrc(lrc) {
       const out = [];
       for (const raw of String(lrc || "").split(/\r?\n/)) {
@@ -795,7 +821,6 @@
       const titleEl = this._overlay.querySelector("#cd-lyr-track");
       const artistEl = this._overlay.querySelector("#cd-lyr-artist");
       const bodyEl = this._overlay.querySelector("#cd-lyr-body");
-      const saveBtn = this._overlay.querySelector("#cd-lyr-save");
 
       const coverUrl = this._CD.dz.coverUrl(song.cover, 500);
       coverEl.src = coverUrl;
@@ -803,7 +828,6 @@
       if (bgEl) bgEl.style.backgroundImage = coverUrl ? `url("${coverUrl}")` : "none";
       titleEl.textContent = song.title || "Без названия";
       artistEl.textContent = song.artist || "";
-      saveBtn.style.display = "none";
       bodyEl.innerHTML = `<div class="cd-muted">Поиск текста...</div>`;
 
       const pref = this._CD.getSetting("lyrics:source", "lrclib-first");
@@ -822,7 +846,6 @@
 
       if (data?.syncedLyrics) {
         this._rawLrc = data.syncedLyrics;
-        saveBtn.style.display = "inline-flex";
         this._lines = this._parseLrc(data.syncedLyrics);
         this._updateOffsetUi();
         bodyEl.innerHTML = "";
@@ -836,7 +859,6 @@
         });
       } else if (data?.plainLyrics) {
         this._rawLrc = data.plainLyrics;
-        saveBtn.style.display = "inline-flex";
         this._updateOffsetUi();
         bodyEl.innerHTML = "";
         for (const row of data.plainLyrics.split(/\r?\n/)) {

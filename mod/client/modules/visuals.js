@@ -180,12 +180,14 @@
     },
 
     _clearSidebarMarks() {
-      for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav"]) {
-        document.querySelectorAll(`[${attr}="1"]`).forEach((el) => el.removeAttribute(attr));
+      document.querySelectorAll(".cd-brand-badge").forEach((el) => el.remove());
+      for (const attr of ["data-cd-sb-toggle", "data-cd-sb-zone", "data-cd-sb-header", "data-cd-sb-arrows", "data-cd-sb-nav", "data-cd-sb-collapsed", "data-cd-brand-host"]) {
+        document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
       }
     },
 
     _markSidebarLayout() {
+      const customBrand = this._CD?.getSetting("visuals:customBrand", true) !== false;
       const btns = document.querySelectorAll("button");
       for (const b of btns) {
         if (b.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
@@ -203,12 +205,38 @@
         if (headerRow && headerRow !== document.body) {
           headerRow.setAttribute("data-cd-sb-header", "1");
           const zone = headerRow.parentElement || headerRow;
+          const isCollapsed = lbl.includes("развернуть") || lbl.includes("expand") || (zone.getBoundingClientRect().width > 0 && zone.getBoundingClientRect().width < 130);
+          headerRow.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
           if (zone && zone !== document.body) {
             zone.setAttribute("data-cd-sb-zone", "1");
+            zone.setAttribute("data-cd-sb-collapsed", isCollapsed ? "1" : "0");
             // Mark the top history arrows row if it sits right above the logo row
             const prev = headerRow.previousElementSibling;
             if (prev && prev.querySelectorAll("button").length >= 2 && prev.getBoundingClientRect().top < 95) {
               prev.setAttribute("data-cd-sb-arrows", "1");
+            }
+          }
+          if (customBrand) {
+            let brandHost = headerRow.querySelector('[data-cd-brand-host="1"]');
+            if (!brandHost) {
+              brandHost = [...headerRow.children].find((ch) => ch !== b && (ch.tagName === "A" || ch.querySelector?.("a, svg")));
+              if (brandHost && brandHost.tagName !== "A") {
+                const innerLink = brandHost.querySelector("a");
+                if (innerLink) brandHost = innerLink;
+              }
+            }
+            if (brandHost) {
+              brandHost.setAttribute("data-cd-brand-host", "1");
+              if (!brandHost.querySelector(".cd-brand-badge")) {
+                const badge = document.createElement("span");
+                badge.className = "cd-brand-badge";
+                badge.setAttribute("aria-label", "DeezerPulse");
+                badge.innerHTML =
+                  '<svg class="cd-brand-heart" viewBox="0 0 24 24" aria-hidden="true">' +
+                  '<path fill="#a238ff" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.9 0 3.63.98 4.5 2.48C12.87 3.98 14.6 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>' +
+                  '</svg><span class="cd-brand-text">DeezerPulse</span>';
+                brandHost.appendChild(badge);
+              }
             }
           }
         }
@@ -234,7 +262,12 @@
 
       const cleanSidebar = CD.getSetting("visuals:cleanSidebarHeader", true) !== false;
       const yandexSidebar = CD.getSetting("visuals:yandexSidebar", true) !== false;
-      if (cleanSidebar || yandexSidebar) {
+      const customBrand = CD.getSetting("visuals:customBrand", true) !== false;
+      if (!customBrand) {
+        document.querySelectorAll(".cd-brand-badge").forEach((el) => el.remove());
+        document.querySelectorAll("[data-cd-brand-host]").forEach((el) => el.removeAttribute("data-cd-brand-host"));
+      }
+      if (cleanSidebar || yandexSidebar || customBrand) {
         let sbCss = "";
         if (cleanSidebar) {
           sbCss += `
@@ -252,14 +285,7 @@
         if (yandexSidebar) {
           sbCss += `
           [data-cd-sb-arrows="1"] {
-            padding-top: 2px !important;
-            padding-bottom: 0 !important;
-            margin-bottom: -8px !important;
-            opacity: 0.45 !important;
-            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-          }
-          [data-cd-sb-arrows="1"]:hover {
-            opacity: 1 !important;
+            display: none !important;
           }
           [data-cd-sb-header="1"] {
             padding-top: 6px !important;
@@ -273,6 +299,40 @@
           [data-cd-sb-zone="1"] a[href*="/playlist/"] img,
           [data-cd-sb-zone="1"] a[href*="/loved"] img {
             border-radius: 10px !important;
+          }
+          `;
+        }
+        if (customBrand) {
+          sbCss += `
+          [data-cd-brand-host="1"] > :not(.cd-brand-badge) {
+            display: none !important;
+          }
+          .cd-brand-badge {
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 9px !important;
+            color: inherit !important;
+            text-decoration: none !important;
+            line-height: 1 !important;
+            user-select: none !important;
+          }
+          .cd-brand-heart {
+            width: 24px !important;
+            height: 24px !important;
+            flex-shrink: 0 !important;
+            display: block !important;
+          }
+          .cd-brand-text {
+            font-size: 18px !important;
+            font-weight: 800 !important;
+            letter-spacing: -0.025em !important;
+            white-space: nowrap !important;
+          }
+          [data-cd-sb-collapsed="1"] .cd-brand-text {
+            display: none !important;
+          }
+          [data-cd-sb-collapsed="1"] [data-cd-brand-host="1"] {
+            justify-content: center !important;
           }
           `;
         }
@@ -351,10 +411,18 @@
           onChange: () => this._applyStyles()
         },
         {
+          key: "visuals:customBrand",
+          type: "toggle",
+          label: "Логотип DeezerPulse в сайдбаре",
+          hint: "Заменяет надпись DEEZER на сердце + DeezerPulse (в свёрнутом сайдбаре — только сердце). Отключите, чтобы вернуть оригинал.",
+          default: true,
+          onChange: () => this._applyStyles()
+        },
+        {
           key: "visuals:yandexSidebar",
           type: "toggle",
           label: "Компактный сайдбар (стиль Яндекс Музыки)",
-          hint: "Подтягивает логотип выше, приглушает стрелки навигации до наведения и скругляет обложки (безопасный CSS без ломки DOM)",
+          hint: "Убирает дублирующие стрелки из сайдбара (они в верхней полоске окна), подтягивает логотип выше и скругляет обложки",
           default: true,
           onChange: () => this._applyStyles()
         },
