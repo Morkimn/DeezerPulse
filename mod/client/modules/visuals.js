@@ -208,7 +208,7 @@
     _markFlowFirst() {
       if (this._CD?.getSetting("visuals:flowFirst", true) === false) return;
       const root = document.querySelector?.("#page_content, main") || document;
-      const headings = root.querySelectorAll('h1, h2, h3, [role="heading"], [data-testid*="flow" i]');
+      const headings = root.querySelectorAll('h1, h2, h3, h4, [role="heading"], [data-testid*="flow" i]');
       let flowHeading = null;
       for (const h of headings) {
         if (h.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
@@ -220,25 +220,27 @@
         }
       }
       if (!flowHeading) return;
-      let row = flowHeading.closest("section");
-      if (!row) {
-        let cur = flowHeading.parentElement;
-        while (cur && cur !== document.body && cur !== root) {
-          const p = cur.parentElement;
-          if (p && p.children.length >= 2) {
-            const sibs = [...p.children].filter((c) => c.getBoundingClientRect().height > 100);
-            if (sibs.length >= 2 && cur.getBoundingClientRect().width > 360) {
-              row = cur;
-              break;
-            }
+      // Walk up past any single-child React wrappers until we hit the multi-section Home rows container
+      let cur = flowHeading.closest("section") || flowHeading.parentElement;
+      let row = null;
+      let list = null;
+      while (cur && cur.parentElement && cur.parentElement !== document.body && cur.parentElement !== document.documentElement) {
+        const p = cur.parentElement;
+        if (p.children.length >= 2) {
+          const sibs = [...p.children].filter((c) => {
+            const r = c.getBoundingClientRect();
+            return r.height > 120 && r.width > 360;
+          });
+          if (sibs.length >= 2 && cur.getBoundingClientRect().width > 360) {
+            row = cur;
+            list = p;
+            break;
           }
-          cur = p;
         }
+        cur = p;
       }
-      if (!row || !row.parentElement || row.parentElement === document.body) return;
+      if (!row || !list) return;
       if (typeof getComputedStyle === "function" && getComputedStyle(row).position === "absolute") return;
-      const list = row.parentElement;
-      if (list.children.length < 2) return;
       list.setAttribute("data-cd-home-rows", "1");
       row.setAttribute("data-cd-flow-row", "1");
     },
