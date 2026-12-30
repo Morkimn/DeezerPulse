@@ -266,22 +266,40 @@
       if (customBrand) {
         let brandHost = document.querySelector?.('[data-cd-brand-host="1"]');
         if (!brandHost || !document.contains(brandHost)) {
-          const searchRoot = sidebarZone || document;
-          // 1) Explicit logo links / testids / aria-labels in top-left sidebar
-          const candidates = searchRoot.querySelectorAll('a[href="/"], a[href="/ru/"], a[href="/us/"], a[href*="/home"], [data-testid*="logo" i], [aria-label*="deezer" i], a, svg');
-          for (const el of candidates) {
-            if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1']")) continue;
-            if (el === toggleBtn || el.contains(toggleBtn)) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width < 16 || r.height < 14 || r.left > 200 || r.top < 0 || r.top > 135) continue;
-            if (el.tagName === "SVG" || el.tagName === "svg") {
-              if (el.closest("button")) continue;
-              brandHost = el.closest("a") || el.parentElement;
-            } else if (el.querySelector?.("svg") || /deezer/i.test(el.textContent || el.getAttribute("aria-label") || "")) {
-              brandHost = el;
+          brandHost = null;
+          // 1) Walk up from toggleBtn to find the header row containing the DEEZER logo
+          let row = toggleBtn?.parentElement || null;
+          for (let depth = 0; depth < 3 && row && row !== document.body && !brandHost; depth++) {
+            const tr = toggleBtn.getBoundingClientRect();
+            for (const ch of row.children) {
+              if (ch === toggleBtn || ch.contains(toggleBtn)) continue;
+              if (ch.getAttribute?.("data-cd-sb-arrows") === "1") continue;
+              const cr = ch.getBoundingClientRect();
+              if (cr.width >= 16 && cr.height >= 14 && cr.left < 200 && Math.abs(cr.top - tr.top) < 56) {
+                brandHost = ch;
+                break;
+              }
             }
-            if (brandHost && brandHost !== document.body && !brandHost.contains(toggleBtn)) break;
-            brandHost = null;
+            row = row.parentElement;
+          }
+          // 2) Fallback: scan top-left sidebar for any logo element (a, button, svg, img, class*='logo')
+          if (!brandHost) {
+            const searchRoot = sidebarZone || document;
+            const candidates = searchRoot.querySelectorAll('[class*="logo" i], [data-testid*="logo" i], [aria-label*="deezer" i], a, button, svg, img');
+            for (const el of candidates) {
+              if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, [data-cd-sb-arrows='1'], [data-cd-sb-toggle='1']")) continue;
+              if (el === toggleBtn || el.contains(toggleBtn)) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width < 16 || r.height < 14 || r.left > 200 || r.top < 0 || r.top > 130) continue;
+              const tag = el.tagName.toLowerCase();
+              if (tag === "svg" || tag === "img") {
+                brandHost = el.closest("a, button") || el.parentElement;
+              } else {
+                brandHost = el;
+              }
+              if (brandHost && brandHost !== document.body && !brandHost.contains(toggleBtn)) break;
+              brandHost = null;
+            }
           }
         }
         if (brandHost) {
@@ -362,6 +380,10 @@
         }
         if (customBrand) {
           sbCss += `
+          [data-cd-brand-host="1"] {
+            background-image: none !important;
+            font-size: 0 !important;
+          }
           [data-cd-brand-host="1"] > :not(.cd-brand-badge) {
             display: none !important;
           }
