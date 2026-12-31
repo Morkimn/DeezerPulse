@@ -24,8 +24,19 @@
     title: "Сортировка плейлистов",
     description: "Позволяет отсортировать открытый плейлист (по названию, артисту, длительности или случайно) и сразу запустить воспроизведение.",
     defaultEnabled: true,
+    settingsSchema: [
+      {
+        key: "playlist-sort:fixLovedOrder",
+        type: "toggle",
+        label: "Автообновление сортировки в «Любимых треках»",
+        hint: "При входе в «Любимые треки» перещёлкивает сортировку «Добавлено», чтобы новые треки сразу были сверху",
+        default: true
+      }
+    ],
 
     _timer: null,
+    _lovedTimer: null,
+    _lovedFixed: false,
     _lastId: "",
 
     setup(CD) {
@@ -112,15 +123,63 @@
     teardown(CD) {
       this._run = Symbol();
       this._timer?.();
+      clearTimeout(this._lovedTimer);
+      this._lovedTimer = null;
+      this._lovedFixed = false;
       this._bar?.remove();
       CD.removeStyle("playlist-sort");
     },
 
+    _findAddedSortButton() {
+      const root = document.querySelector?.("#page_content, main") || document;
+      if (!root.querySelector?.('[data-testid="track_row"], [role="row"][aria-rowindex]')) return null;
+      const nodes = root.querySelectorAll?.('button, [role="button"], [role="columnheader"] button') || [];
+      for (const el of nodes) {
+        if (el.closest?.("#cd-panel-backdrop, #cd-pl-sort, #page_player")) continue;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (txt === "добавлено" || txt === "added" || txt === "ajouté") return el;
+      }
+      return null;
+    },
+
+    _readAriaSort(el) {
+      const holder = el?.closest?.('[role="columnheader"], th') || el;
+      return String(holder?.getAttribute?.("aria-sort") || "").toLowerCase();
+    },
+
+    _fixLovedSort() {
+      const btn = this._findAddedSortButton();
+      if (!btn) return;
+      this._lovedFixed = true;
+      const before = this._readAriaSort(btn);
+      btn.click();
+      clearTimeout(this._lovedTimer);
+      this._lovedTimer = setTimeout(() => {
+        this._lovedTimer = null;
+        if (!this.active || !/\/loved(?:\b|\/|$)/i.test(location.pathname || "")) return;
+        const nextBtn = this._findAddedSortButton() || btn;
+        const after = this._readAriaSort(nextBtn);
+        if (after === "ascending" || (after !== "descending" && (before === "descending" || !before))) {
+          nextBtn.click();
+        }
+      }, 180);
+    },
+
     _checkRoute() {
-      const m = location.pathname.match(/\/playlist\/(\d+)/);
+      const path = String(location.pathname || "");
+      const m = path.match(/\/playlist\/(\d+)/);
       const id = m ? m[1] : "";
       this._lastId = id;
       if (this._bar) this._bar.classList.toggle("show", Boolean(id));
+
+      const isLoved = /\/loved(?:\b|\/|$)/i.test(path);
+      if (!isLoved) {
+        this._lovedFixed = false;
+        clearTimeout(this._lovedTimer);
+        this._lovedTimer = null;
+      } else if (!this._lovedFixed && this._CD?.getSetting("playlist-sort:fixLovedOrder", true) !== false) {
+        this._fixLovedSort();
+      }
     },
 
     async _tracks(id) {

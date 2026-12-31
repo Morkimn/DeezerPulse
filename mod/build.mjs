@@ -86,6 +86,12 @@ export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false 
     const abs = join(CLIENT_DIR, rel);
     const src = await readFile(abs, "utf8");
     parts.push(`\n  /* ===== ${rel} ===== */\n${src}\n`);
+    const subDir = abs.replace(/\.js$/, "");
+    const subFiles = (await readdir(subDir).catch(() => [])).filter((f) => f.endsWith(".js")).sort();
+    for (const sub of subFiles) {
+      const subSrc = await readFile(join(subDir, sub), "utf8");
+      parts.push(`\n  /* ===== ${rel.replace(/\.js$/, "")}/${sub} ===== */\n${subSrc}\n`);
+    }
   }
 
   const folderPlugins = await loadFolderPlugins();

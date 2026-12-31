@@ -200,9 +200,14 @@
     },
 
     _clearFlowMarks() {
-      for (const attr of ["data-cd-home-rows", "data-cd-flow-row"]) {
-        document.querySelectorAll(`[${attr}="1"]`).forEach((el) => el.removeAttribute(attr));
+      for (const attr of ["data-cd-home-rows", "data-cd-flow-row", "data-cd-home-row", "data-cd-home-pinned"]) {
+        document.querySelectorAll(`[${attr}]`).forEach((el) => {
+          el.removeAttribute(attr);
+          if (attr === "data-cd-home-row") el.style.order = "";
+        });
       }
+      document.querySelectorAll(".cd-home-ctrl").forEach((el) => el.remove());
+      this._dragKey = null;
     },
 
     _syncLayoutMarks() {
@@ -211,29 +216,215 @@
       if (CD.getSetting("visuals:cleanSidebarHeader", true) !== false || CD.getSetting("visuals:yandexSidebar", true) !== false) {
         this._markSidebarLayout();
       }
-      if (CD.getSetting("visuals:flowFirst", true) !== false) {
+      if (CD.getSetting("visuals:flowFirst", true) !== false || CD.getSetting("visuals:homeLayout", true) !== false) {
         this._markFlowFirst();
       }
     },
 
+    _isHomeRoute() {
+      const path = typeof location !== "undefined" ? String(location.pathname || "/") : "/";
+      return /^\/(?:[a-z]{2}\/)?$/i.test(path);
+    },
+
+    _sectionKey(row, idx) {
+      if (row.querySelector?.('[data-testid*="flow_section" i], [data-testid="flow" i]')) return "flow";
+      const h = row.querySelector?.('h1, h2, h3, h4, [role="heading"]');
+      const txt = (h?.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (/^flow(\b|:|\s|—|-|$)/i.test(txt)) return "flow";
+      if (txt) return txt.slice(0, 48);
+      const tid = (row.getAttribute?.("data-testid") || "").trim().toLowerCase();
+      return tid || `section-${idx}`;
+    },
+
+    _getHomeConfig() {
+      const CD = this._CD;
+      const customized = CD.getSetting("visuals:homeCustomized", false) === true;
+      const pinned = new Set(CD.getSetting("visuals:homePinned", []) || []);
+      if (!customized && CD.getSetting("visuals:flowFirst", true) !== false) pinned.add("flow");
+      const order = Array.isArray(CD.getSetting("visuals:homeOrder", [])) ? [...CD.getSetting("visuals:homeOrder", [])] : [];
+      return { pinned, order };
+    },
+
+    _saveHomeConfig(order, pinnedSet) {
+      const CD = this._CD;
+      CD.setSetting("visuals:homeCustomized", true);
+      CD.setSetting("visuals:homeOrder", order);
+      CD.setSetting("visuals:homePinned", [...pinnedSet]);
+      this._markFlowFirst();
+    },
+
+    _sortHomeKeys(keys, pinned, order) {
+      const pos = new Map(order.map((k, i) => [k, i]));
+      const nat = new Map(keys.map((k, i) => [k, i]));
+      return [...keys].sort((a, b) => {
+        const pa = pinned.has(a) ? 0 : 1;
+        const pb = pinned.has(b) ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const oa = pos.has(a) ? pos.get(a) : 10000 + nat.get(a);
+        const ob = pos.has(b) ? pos.get(b) : 10000 + nat.get(b);
+        return oa - ob;
+      });
+    },
+
+    _mountHomeControls(row, key, pinnedSet, sortedKeys) {
+      const allowEdit = this._CD?.getSetting("visuals:homeLayout", true) !== false;
+      const existing = row.querySelector(":scope > .cd-home-ctrl");
+      if (!allowEdit) {
+        existing?.remove();
+        return;
+      }
+
+      const isPinned = pinnedSet.has(key);
+      row.toggleAttribute?.("data-cd-home-pinned", isPinned);
+      if (!row.toggleAttribute) {
+        if (isPinned) row.setAttribute("data-cd-home-pinned", "1");
+        else row.removeAttribute("data-cd-home-pinned");
+      }
+
+      let ctrl = existing;
+      if (!ctrl) {
+        ctrl = document.createElement("div");
+        ctrl.className = "cd-home-ctrl";
+        ctrl.innerHTML = `
+          <span class="cd-home-drag" draggable="true" title="Перетащить блок" aria-label="Перетащить блок">⋮⋮</span>
+          <button type="button" class="cd-home-btn cd-home-pin" title="Закрепить сверху" aria-label="Закрепить">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          </button>
+          <button type="button" class="cd-home-btn cd-home-up" title="Выше" aria-label="Выше">↑</button>
+          <button type="button" class="cd-home-btn cd-home-down" title="Ниже" aria-label="Ниже">↓</button>
+        `;
+        const dragEl = ctrl.querySelector(".cd-home-drag");
+        dragEl.addEventListener("dragstart", (e) => {
+          const k = row.getAttribute("data-cd-home-row");
+          this._dragKey = k;
+          row.classList.add("cd-home-dragging");
+          try {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", k);
+          } catch {}
+        });
+        dragEl.addEventListener("dragend", () => {
+          this._dragKey = null;
+          document.querySelectorAll(".cd-home-dragging, .cd-home-drop-target").forEach((el) => {
+            el.classList.remove("cd-home-dragging", "cd-home-drop-target");
+          });
+        });
+
+        ctrl.querySelector(".cd-home-pin").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const k = row.getAttribute("data-cd-home-row");
+          const cfg = this._getHomeConfig();
+          const curKeys = [...(row.parentElement?.children || [])]
+            .map((c) => c.getAttribute?.("data-cd-home-row"))
+            .filter(Boolean);
+          const ordered = this._sortHomeKeys(curKeys, cfg.pinned, cfg.order);
+          if (cfg.pinned.has(k)) cfg.pinned.delete(k);
+          else cfg.pinned.add(k);
+          this._saveHomeConfig(ordered, cfg.pinned);
+        });
+
+        const moveBy = (delta) => {
+          const k = row.getAttribute("data-cd-home-row");
+          const cfg = this._getHomeConfig();
+          const curKeys = [...(row.parentElement?.children || [])]
+            .map((c) => c.getAttribute?.("data-cd-home-row"))
+            .filter(Boolean);
+          const ordered = this._sortHomeKeys(curKeys, cfg.pinned, cfg.order);
+          const i = ordered.indexOf(k);
+          const j = i + delta;
+          if (i < 0 || j < 0 || j >= ordered.length) return;
+          // If crossing between pinned and unpinned boundary, match target's pin state
+          if (cfg.pinned.has(ordered[j])) cfg.pinned.add(k);
+          else cfg.pinned.delete(k);
+          [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
+          this._saveHomeConfig(ordered, cfg.pinned);
+        };
+
+        ctrl.querySelector(".cd-home-up").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          moveBy(-1);
+        });
+        ctrl.querySelector(".cd-home-down").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          moveBy(1);
+        });
+
+        row.appendChild(ctrl);
+      }
+
+      if (!row._cdHomeDndBound) {
+        row._cdHomeDndBound = true;
+        row.addEventListener("dragover", (e) => {
+          if (!this._dragKey) return;
+          const targetKey = row.getAttribute("data-cd-home-row");
+          if (!targetKey || targetKey === this._dragKey) return;
+          e.preventDefault();
+          row.classList.add("cd-home-drop-target");
+        });
+        row.addEventListener("dragleave", () => {
+          row.classList.remove("cd-home-drop-target");
+        });
+        row.addEventListener("drop", (e) => {
+          row.classList.remove("cd-home-drop-target");
+          const srcKey = this._dragKey;
+          const targetKey = row.getAttribute("data-cd-home-row");
+          if (!srcKey || !targetKey || srcKey === targetKey) return;
+          e.preventDefault();
+          const cfg = this._getHomeConfig();
+          const curKeys = [...(row.parentElement?.children || [])]
+            .map((c) => c.getAttribute?.("data-cd-home-row"))
+            .filter(Boolean);
+          const ordered = this._sortHomeKeys(curKeys, cfg.pinned, cfg.order);
+          const from = ordered.indexOf(srcKey);
+          const to = ordered.indexOf(targetKey);
+          if (from < 0 || to < 0) return;
+          if (cfg.pinned.has(targetKey)) cfg.pinned.add(srcKey);
+          else cfg.pinned.delete(srcKey);
+          ordered.splice(from, 1);
+          ordered.splice(to, 0, srcKey);
+          this._saveHomeConfig(ordered, cfg.pinned);
+        });
+      }
+
+      const pinBtn = ctrl.querySelector(".cd-home-pin");
+      if (pinBtn) {
+        pinBtn.classList.toggle("active", isPinned);
+        pinBtn.title = isPinned ? "Открепить" : "Закрепить сверху";
+      }
+      const idx = sortedKeys.indexOf(key);
+      const upBtn = ctrl.querySelector(".cd-home-up");
+      const downBtn = ctrl.querySelector(".cd-home-down");
+      if (upBtn) upBtn.disabled = idx <= 0;
+      if (downBtn) downBtn.disabled = idx < 0 || idx >= sortedKeys.length - 1;
+    },
+
     _markFlowFirst() {
-      if (this._CD?.getSetting("visuals:flowFirst", true) === false) return;
+      const flowFirst = this._CD?.getSetting("visuals:flowFirst", true) !== false;
+      const homeLayout = this._CD?.getSetting("visuals:homeLayout", true) !== false;
+      if (!flowFirst && !homeLayout) return;
+      if (!this._isHomeRoute()) {
+        this._clearFlowMarks();
+        return;
+      }
       const root = document.querySelector?.("#page_content, main") || document;
       const headings = root.querySelectorAll('h1, h2, h3, h4, [role="heading"], [data-testid*="flow" i]');
-      let flowHeading = null;
+      let anchorHeading = null;
       for (const h of headings) {
         if (h.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
         const txt = (h.textContent || "").replace(/\s+/g, " ").trim();
         const tid = (h.getAttribute?.("data-testid") || "").toLowerCase();
         if (/^flow(\b|:|\s|—|-|$)/i.test(txt) || tid.includes("flow_section") || tid === "flow") {
-          flowHeading = h;
+          anchorHeading = h;
           break;
         }
+        if (!anchorHeading && txt.length >= 2) anchorHeading = h;
       }
-      if (!flowHeading) return;
+      if (!anchorHeading) return;
       // Walk up past any single-child React wrappers until we hit the multi-section Home rows container
-      let cur = flowHeading.closest("section") || flowHeading.parentElement;
-      let row = null;
+      let cur = anchorHeading.closest("section") || anchorHeading.parentElement;
       let list = null;
       while (cur && cur.parentElement && cur.parentElement !== document.body && cur.parentElement !== document.documentElement) {
         const p = cur.parentElement;
@@ -243,17 +434,39 @@
             return r.height > 120 && r.width > 360;
           });
           if (sibs.length >= 2 && cur.getBoundingClientRect().width > 360) {
-            row = cur;
             list = p;
             break;
           }
         }
         cur = p;
       }
-      if (!row || !list) return;
-      if (typeof getComputedStyle === "function" && getComputedStyle(row).position === "absolute") return;
+      if (!list) return;
+      const rows = [...list.children].filter((c) => {
+        const r = c.getBoundingClientRect();
+        if (r.width <= 360 || r.height <= 60) return false;
+        if (typeof getComputedStyle === "function" && getComputedStyle(c).position === "absolute") return false;
+        return true;
+      });
+      if (rows.length < 2) return;
+
       list.setAttribute("data-cd-home-rows", "1");
-      row.setAttribute("data-cd-flow-row", "1");
+      const { pinned, order } = this._getHomeConfig();
+      const used = new Set();
+      const entries = rows.map((row, idx) => {
+        let key = this._sectionKey(row, idx);
+        if (used.has(key)) key = `${key}#${idx}`;
+        used.add(key);
+        return { row, key };
+      });
+      const sortedKeys = this._sortHomeKeys(entries.map((e) => e.key), pinned, order);
+      const rankOf = new Map(sortedKeys.map((k, i) => [k, i]));
+
+      for (const { row, key } of entries) {
+        row.setAttribute("data-cd-home-row", key);
+        const rank = rankOf.get(key) ?? 0;
+        if (row.style.order !== String(rank)) row.style.order = String(rank);
+        this._mountHomeControls(row, key, pinned, sortedKeys);
+      }
     },
 
     _markSidebarLayout() {
@@ -379,7 +592,8 @@
       }
 
       const flowFirst = CD.getSetting("visuals:flowFirst", true) !== false;
-      if (flowFirst) {
+      const homeLayout = CD.getSetting("visuals:homeLayout", true) !== false;
+      if (flowFirst || homeLayout) {
         CD.addStyle(
           "visuals-flow",
           `
@@ -387,8 +601,73 @@
             display: flex !important;
             flex-direction: column !important;
           }
-          [data-cd-flow-row="1"] {
-            order: -1 !important;
+          [data-cd-home-row] {
+            position: relative !important;
+          }
+          .cd-home-ctrl {
+            position: absolute;
+            top: 8px;
+            right: 12px;
+            z-index: 20;
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 3px 5px;
+            border-radius: 999px;
+            background: rgba(20, 20, 24, 0.82);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            backdrop-filter: blur(8px);
+            color: #ededed;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 160ms ease, border-color 160ms ease;
+          }
+          [data-cd-home-row]:hover > .cd-home-ctrl,
+          [data-cd-home-row]:focus-within > .cd-home-ctrl,
+          [data-cd-home-pinned] > .cd-home-ctrl {
+            opacity: 0.92;
+            pointer-events: auto;
+          }
+          [data-cd-home-pinned]:not(:hover) > .cd-home-ctrl {
+            opacity: 0.45;
+          }
+          .cd-home-drag {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            font-size: 12px;
+            letter-spacing: -1px;
+            opacity: 0.72;
+            cursor: grab;
+            user-select: none;
+          }
+          .cd-home-drag:active { cursor: grabbing; }
+          .cd-home-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            padding: 0;
+            border: none;
+            border-radius: 50%;
+            background: transparent;
+            color: inherit;
+            font-size: 12px;
+            cursor: pointer;
+            opacity: 0.78;
+            transition: background-color 130ms ease, color 130ms ease, opacity 130ms ease;
+          }
+          .cd-home-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); opacity: 1; }
+          .cd-home-btn:disabled { opacity: 0.25; cursor: default; }
+          .cd-home-pin.active { color: #a238ff; opacity: 1; }
+          .cd-home-dragging { opacity: 0.55 !important; }
+          .cd-home-drop-target {
+            outline: 2px dashed #a238ff !important;
+            outline-offset: -2px !important;
+            border-radius: 12px !important;
           }
           `
         );
@@ -398,7 +677,7 @@
         CD.removeStyle("visuals-flow");
       }
 
-      if (cleanSidebar || yandexSidebar || flowFirst) {
+      if (cleanSidebar || yandexSidebar || flowFirst || homeLayout) {
         if (!this._sbObserver) {
           this._sbObserver = this._CD.on("dom:layout", () => this._syncLayoutMarks());
         }
@@ -481,7 +760,15 @@
           key: "visuals:flowFirst",
           type: "toggle",
           label: "Поднять Flow первой строкой на Главной",
-          hint: "Перемещает блок Flow в самый верх главной страницы через CSS order без ломки DOM",
+          hint: "По умолчанию закрепляет блок Flow сверху, пока порядок не настроен вручную",
+          default: true,
+          onChange: () => this._applyStyles()
+        },
+        {
+          key: "visuals:homeLayout",
+          type: "toggle",
+          label: "Перетаскивание и закрепление блоков на Главной",
+          hint: "При наведении на блок Главной появляются кнопки закрепления (📌), стрелки ↑↓ и перетаскивание (⋮⋮)",
           default: true,
           onChange: () => this._applyStyles()
         },
@@ -500,6 +787,20 @@
         }
       ]);
       el.appendChild(themeCard);
+
+      const resetHomeRow = document.createElement("div");
+      resetHomeRow.className = "cd-row";
+      resetHomeRow.style.marginTop = "12px";
+      resetHomeRow.innerHTML = `<span class="cd-muted">Порядок и закрепления блоков Главной сохраняются локально</span><button type="button" class="cd-btn secondary" id="cd-home-reset">Сбросить порядок Главной</button>`;
+      resetHomeRow.querySelector("#cd-home-reset").addEventListener("click", () => {
+        CD.setSetting("visuals:homeCustomized", false);
+        CD.setSetting("visuals:homeOrder", []);
+        CD.setSetting("visuals:homePinned", []);
+        this._clearFlowMarks();
+        this._applyStyles();
+        CD.toast("Порядок блоков на Главной сброшен");
+      });
+      themeCard.appendChild(resetHomeRow);
 
       const editor = document.createElement("div");
       editor.className = "cd-card";

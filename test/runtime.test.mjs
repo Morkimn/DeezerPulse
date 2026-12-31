@@ -8,6 +8,12 @@ function runtime(...names) {
   const ctx = vm.createContext({ window: {}, document, console, clearTimeout, setTimeout, clearInterval, URL });
   for (const file of ["core", ...names.map(name => "modules/" + name)]) {
     vm.runInContext(readFileSync(new URL("../mod/client/" + file + ".js", import.meta.url), "utf8"), ctx);
+    try {
+      const subDir = new URL("../mod/client/" + file + "/", import.meta.url);
+      for (const sub of readdirSync(subDir).filter(f => f.endsWith(".js")).sort()) {
+        vm.runInContext(readFileSync(new URL(sub, subDir), "utf8"), ctx);
+      }
+    } catch {}
   }
   const cd = ctx.window.CleanDeezer;
   const settings = new Map();
@@ -1243,4 +1249,24 @@ test("logs tab is hidden by default and collects mod and crossfade logs", () => 
   assert.equal(cd._logs[1].text, "hello 123");
   sys.teardown(cd);
   assert.equal(cd.tabs.has("logs"), false);
+});
+
+test("home section sorting pins chosen blocks first and preserves custom order", () => {
+  const { cd, ctx } = runtime("visuals");
+  const mod = cd.modules.get("visuals");
+  mod._CD = cd;
+  const keys = ["recent", "made-for-you", "flow", "charts"];
+  // Default: flowFirst pins flow to top
+  const def = mod._getHomeConfig();
+  assert.deepEqual([...mod._sortHomeKeys(keys, def.pinned, def.order)], ["flow", "recent", "made-for-you", "charts"]);
+
+  // Custom: pin charts + custom order puts pinned first, then ordered unpinned
+  const sorted = [...mod._sortHomeKeys(keys, new Set(["charts"]), ["made-for-you", "recent", "flow"])];
+  assert.deepEqual(sorted, ["charts", "made-for-you", "recent", "flow"]);
+
+  // Home route guard
+  ctx.location = { pathname: "/ru/" };
+  assert.equal(mod._isHomeRoute(), true);
+  ctx.location = { pathname: "/ru/profile/123/loved" };
+  assert.equal(mod._isHomeRoute(), false);
 });
