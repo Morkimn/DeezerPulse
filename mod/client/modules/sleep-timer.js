@@ -43,6 +43,7 @@
       this._state = {
         mode: "track",
         trackId: st.song.id,
+        index: st.index,
         fading: false
       };
       this._CD.toast("Пауза после текущего трека.");
@@ -61,23 +62,28 @@
       const CD = this._CD;
       const st = state === undefined ? CD.dz.state() : state;
 
-      if (this._state.mode === "track") {
-        if (!st?.song?.id || st.song.id !== this._state.trackId) {
-          CD.dz.pause();
-          this._state = null;
-          CD.toast("Таймер сна: воспроизведение остановлено");
-          CD.renderPanel();
-        }
-        return;
+      const timer = this._state;
+      if (timer.mode === "track" && !timer.attempts) {
+        if (!st?.song?.id) return;
+        const moved = Number.isInteger(timer.index) && Number.isInteger(st.index) &&
+          st.index !== timer.index && st.position < 2;
+        if (st.song.id === timer.trackId && !moved) return;
       }
 
-      const leftMs = this._state.endAt - Date.now();
+      const leftMs = timer.mode === "track" ? 0 : timer.endAt - Date.now();
       if (leftMs <= 0) {
-        CD.dz.pause();
-        CD.volume.apply("sleep", 1);
-        this._state = null;
-        CD.toast("Таймер сна: воспроизведение остановлено");
-        CD.renderPanel();
+        // Confirm on a later sample, even if the player accepted the command.
+        if ((st?.song?.id && st.playing === false && timer.attempts) ||
+            (timer.mode === "duration" && st && !st.song?.id)) {
+          this._cancel(false);
+          CD.toast("Таймер сна: воспроизведение остановлено");
+        } else if (timer.attempts >= 3) {
+          this._cancel(false);
+          CD.toast("Таймер сна: не удалось подтвердить остановку воспроизведения");
+        } else {
+          timer.attempts = (timer.attempts || 0) + 1;
+          try { CD.dz.pause(); } catch (error) { CD.diag("sleep-timer", error); }
+        }
         return;
       }
 

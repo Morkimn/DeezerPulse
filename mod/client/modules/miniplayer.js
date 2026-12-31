@@ -171,8 +171,12 @@
         btn.click();
         return;
       }
+      const song = this._CD.dz.state()?.song;
       const reco = this._CD.modules.get("reco");
-      if (typeof reco?.dislikeCurrent === "function") reco.dislikeCurrent();
+      if (song && reco?.active && typeof reco._blockTrack === "function") {
+        reco._blockTrack(song);
+      }
+      this._CD.dz.next();
     },
 
     _setVol(val) {

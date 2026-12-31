@@ -35,6 +35,13 @@
         order: 30,
         render: (el) => this._renderUpdates(el)
       });
+      CD.registerTab("logs", {
+        title: "Логи",
+        group: "Система",
+        order: 40,
+        hidden: () => !CD.getSetting("system:verboseDiag", false),
+        render: (el) => this._renderLogs(el)
+      });
 
       this._showPostUpdateNotice();
 
@@ -67,6 +74,7 @@
       CD.tabs.delete("system");
       CD.tabs.delete("plugins-sec");
       CD.tabs.delete("updates");
+      CD.tabs.delete("logs");
     },
 
     _showPostUpdateNotice() {
@@ -397,6 +405,75 @@
       el.appendChild(plugCard);
     },
 
+    _renderLogs(el) {
+      const CD = this._CD;
+      const audio = CD.modules.get("audio");
+      el.innerHTML = "";
+
+      const cfCard = document.createElement("div");
+      cfCard.className = "cd-card";
+      cfCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:8px">Кроссфейд · состояние и переходы</div>`;
+      const statusEl = document.createElement("div");
+      statusEl.className = "cd-field-label";
+      statusEl.textContent = audio?._lastTransition || "Пока нет данных о наложении.";
+      const histEl = document.createElement("div");
+      histEl.className = "cd-muted";
+      histEl.style.cssText = "white-space:pre-line;margin-top:8px;font-family:ui-monospace,Consolas,monospace;font-size:12px";
+      histEl.textContent = audio?._transitions?.length ? audio._transitions.join("\n") : "История переходов пуста.";
+      if (audio) {
+        audio._statusEl = statusEl;
+        audio._historyEl = histEl;
+      }
+      cfCard.append(statusEl, histEl);
+      el.appendChild(cfCard);
+
+      const logCard = document.createElement("div");
+      logCard.className = "cd-card";
+      logCard.innerHTML = `
+        <div class="cd-row" style="margin-bottom:10px">
+          <div class="cd-card-title">Журнал событий (${CD._logs.length})</div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="cd-btn secondary" id="cd-logs-refresh">Обновить</button>
+            <button type="button" class="cd-btn secondary" id="cd-logs-copy">Копировать</button>
+            <button type="button" class="cd-btn secondary" id="cd-logs-clear">Очистить</button>
+          </div>
+        </div>
+      `;
+      const pre = document.createElement("pre");
+      pre.className = "cd-muted";
+      pre.style.cssText = "margin:0;max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;line-height:1.45;background:var(--cd-surface-2);border:1px solid var(--cd-line);border-radius:8px;padding:10px 12px";
+      const formatLogs = () => CD._logs.map(entry => {
+        const t = new Date(entry.at).toLocaleTimeString();
+        return `[${t}] [${entry.level}] ${entry.text}`;
+      }).join("\n");
+      pre.textContent = CD._logs.length ? formatLogs() : "Записей пока нет.";
+      logCard.appendChild(pre);
+
+      logCard.querySelector("#cd-logs-refresh").addEventListener("click", () => this._renderLogs(el));
+      logCard.querySelector("#cd-logs-copy").addEventListener("click", async () => {
+        const dump = [
+          "=== Crossfade ===",
+          audio?._lastTransition || "",
+          ...(audio?._transitions || []),
+          "",
+          "=== Logs ===",
+          formatLogs()
+        ].join("\n").trim();
+        try {
+          await navigator.clipboard.writeText(dump);
+          CD.toast("Логи скопированы в буфер обмена");
+        } catch {
+          CD.toast("Не удалось скопировать логи");
+        }
+      });
+      logCard.querySelector("#cd-logs-clear").addEventListener("click", () => {
+        CD._logs.length = 0;
+        if (audio) audio._transitions.length = 0;
+        this._renderLogs(el);
+      });
+      el.appendChild(logCard);
+    },
+
     async _render(el) {
       const CD = this._CD;
       el.innerHTML = `<div class="cd-card"><div class="cd-muted">Загрузка системных параметров...</div></div>`;
@@ -428,8 +505,8 @@
           </div>
           <div class="cd-row cd-schema-row">
             <div class="cd-field-copy">
-              <div class="cd-field-label">Подробная диагностика модулей</div>
-              <div class="cd-muted">Выводит события и диагностику DeezerPulse в консоль DevTools</div>
+              <div class="cd-field-label">Подробная диагностика и вкладка «Логи»</div>
+              <div class="cd-muted">Показывает скрытую вкладку «Логи» (кроссфейд и события модулей) и выводит диагностику в консоль</div>
             </div>
             <label class="cd-switch"><input type="checkbox" id="cd-sys-diag" ${diagOn ? "checked" : ""}><span class="cd-slider"></span></label>
           </div>
@@ -454,7 +531,8 @@
       });
       sysCard.querySelector("#cd-sys-diag").addEventListener("change", (e) => {
         CD.setSetting("system:verboseDiag", e.target.checked);
-        CD.toast(e.target.checked ? "Подробная диагностика включена" : "Подробная диагностика выключена");
+        CD.toast(e.target.checked ? "Диагностика включена — вкладка «Логи» доступна в разделе «Система»" : "Диагностика выключена — вкладка «Логи» скрыта");
+        CD.renderPanel();
       });
       sysCard.querySelector("#cd-sys-devtools").addEventListener("click", async () => {
         const res = await CD.bridge("/devtools", { method: "POST", body: {} });

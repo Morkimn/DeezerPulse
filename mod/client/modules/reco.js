@@ -326,10 +326,14 @@
       if (!st?.song?.id) return;
       const s = st.song;
 
-      if (!this._activeTrack || this._activeTrack.id !== s.id) {
+      const active = this._activeTrack;
+      const moved = Number.isInteger(active?.index) && Number.isInteger(st.index) &&
+        active.index !== st.index && st.position < 2;
+      if (!active || active.id !== s.id || moved) {
         this._flushActive("switch");
         this._activeTrack = {
           ...s,
+          index: st.index,
           startedAt: Date.now(),
           playedSec: 0
         };

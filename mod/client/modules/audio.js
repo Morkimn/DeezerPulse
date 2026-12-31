@@ -81,6 +81,7 @@
     _pendingFadeIn: false,
     _overlapTriggeredFor: "",
     _shadow: null,
+    _prepareAhead: 8,
     _captureRestore: null,
     _mseUrls: null,
     _badge: null,
@@ -92,6 +93,8 @@
     _eqFilters: [],
     _eqWarnedCors: false,
     _media: null,
+    _sources: new Set(),
+    _mainFade: 1,
     _volumeLimit: 1,
 
     setup(CD) {
@@ -350,13 +353,25 @@
       });
 
       this._timer = CD.every(60, st => this._tick(st));
+      this._offPause = CD.on("player:pause-request", () => this._stopShadowDeck());
+      this._onPauseClick = event => {
+        if (this._shadow?.fading && event.target.closest?.('[data-testid="play_button_pause"]')) {
+          this._stopShadowDeck();
+        }
+      };
+      document.addEventListener?.("click", this._onPauseClick, true);
     },
 
     teardown(CD) {
       this._timer?.();
+      this._offPause?.();
+      document.removeEventListener?.("click", this._onPauseClick, true);
       this._stopShadowDeck();
       this._restorePlayback?.();
       this._statusEl = null;
+      this._historyEl = null;
+      this._mainFade = 1;
+      this._attempt = null;
       this._uninstallCrossfadeCapture();
       CD.volume.apply("audio", 1);
       this._lastTrackId = "";
@@ -379,24 +394,23 @@
     },
 
     _installLogVolume() {
-      if (typeof HTMLMediaElement === "undefined" || (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true))) return;
+      if (typeof HTMLMediaElement === "undefined" || (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true) &&
+          !this._CD.getSetting("audio:crossfadeSec", 0))) return;
       const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
       if (!desc?.get || !desc?.set) return;
       this._media ??= new Map();
       const mod = this;
-      for (const [el, restore] of this._media) if (!el.isConnected && el !== this._playingAudio) restore();
+      for (const [el, restore] of this._media) if (!el.isConnected && !this._sources.has(el)) restore();
       const elements = new Set(document.querySelectorAll("audio"));
-      if (this._playingAudio) elements.add(this._playingAudio);
+      for (const el of this._sources) elements.add(el);
       for (const el of elements) {
-        if (this._media.has(el) || Object.hasOwn(el, "volume")) continue;
+        if (el === this._shadow?.audio || this._media.has(el) || Object.hasOwn(el, "volume")) continue;
         let linear = desc.get.call(el);
         const set = value => {
           const n = Number(value);
           if (!(n >= 0 && n <= 1)) return desc.set.call(el, value);
           linear = n;
-          const exp = mod._CD.getSetting("audio:logVolumeExp", 2.5);
-          const limited = n * mod._volumeLimit;
-          desc.set.call(el, mod._CD.getSetting("audio:logVolume", true) ? AudioMath.curveVolume(limited, exp) : limited);
+          desc.set.call(el, mod._computeDeckVolume(n) * mod._mainFade);
         };
         Object.defineProperty(el, "volume", { configurable: true, get: () => linear, set });
         this._media.set(el, () => {
@@ -413,7 +427,8 @@
     _reapplyLogVolume() {
       const percent = Number(this._CD.getSetting("audio:limitPercent", this._volumeLimit * 100));
       this._volumeLimit = Math.min(100, Math.max(1, percent || 10)) / 100;
-      if (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true)) return this._uninstallLogVolume();
+      if (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true) &&
+          !this._CD.getSetting("audio:crossfadeSec", 0)) return this._uninstallLogVolume();
       this._installLogVolume();
       for (const el of this._media?.keys() || []) el.volume = el.volume;
     },
@@ -524,30 +539,58 @@
       this._captureRestore?.();
     },
 
+    _rememberSource(el) {
+      if (el.tagName !== "AUDIO" || el === this._shadow?.audio || this._copies?.has(el)) return;
+      this._sources.delete(el);
+      this._sources.add(el);
+      // Bound detached preload elements without displacing an active deck.
+      for (const old of this._sources) {
+        if (this._sources.size <= 6) break;
+        if (old !== el && (old.paused || old.ended || !old.readyState)) this._sources.delete(old);
+      }
+      this._installLogVolume();
+    },
+
     _watchPlayback() {
       if (typeof HTMLMediaElement === "undefined" || this._restorePlayback) return;
       const proto = HTMLMediaElement.prototype;
-      const play = proto.play;
-      if (typeof play !== "function") return;
       const mod = this;
-      function observePlay() {
-        if (this.tagName === "AUDIO" && this !== mod._shadow?.audio) {
-          mod._playingAudio = this;
-          try { mod._installLogVolume(); } catch {}
+      const restore = [];
+      for (const key of ["play", "load", "src"]) {
+        const desc = Object.getOwnPropertyDescriptor(proto, key);
+        const field = key === "src" ? "set" : "value";
+        const native = desc?.[field];
+        if (!desc?.configurable || typeof native !== "function") continue;
+        function observe(...args) {
+          try { mod._rememberSource(this); } catch {}
+          return native.apply(this, args);
         }
-        return play.apply(this, arguments);
+        Object.defineProperty(proto, key, { ...desc, [field]: observe });
+        restore.push(() => {
+          if (Object.getOwnPropertyDescriptor(proto, key)?.[field] === observe) Object.defineProperty(proto, key, desc);
+        });
       }
-      proto.play = observePlay;
       this._restorePlayback = () => {
-        if (proto.play === observePlay) proto.play = play;
-        this._playingAudio = this._restorePlayback = null;
+        for (const undo of restore) undo();
+        this._sources.clear();
+        this._restorePlayback = null;
       };
     },
 
     _transitionStatus(message) {
       if (this._lastTransition === message) return;
       this._lastTransition = message;
+      this._CD?._pushLog?.("crossfade", [message]);
       if (this._statusEl) this._statusEl.textContent = message;
+    },
+
+    _transitions: [],
+    _recordTransition(title, result) {
+      const line = `${title} — ${result}`;
+      this._transitions.unshift(line);
+      this._transitions.length = Math.min(10, this._transitions.length);
+      this._CD?._pushLog?.("crossfade", [line]);
+      if (this._historyEl) this._historyEl.textContent = this._transitions.join("\n");
     },
 
     _bufferReport(main, sh) {
@@ -574,11 +617,19 @@
       ].join(" · ");
     },
 
-    _findActiveAudio() {
+    _findActiveAudio(position = this._lastPosition) {
       if (typeof document === "undefined") return null;
-      const list = [...document.querySelectorAll("audio")];
-      if (this._playingAudio) list.unshift(this._playingAudio);
-      return list.find((a) => !a.paused && a.readyState >= 2 && (a.currentSrc || a.src)) || list.find((a) => a.currentSrc || a.src) || null;
+      const candidates = new Set([...document.querySelectorAll("audio"), ...this._sources]);
+      let best = null, score = -1;
+      for (const el of candidates) {
+        if (this._copies?.has(el) || el === this._shadow?.audio || el.ended || el.error || !(el.currentSrc || el.src)) continue;
+        const playing = !el.paused && el.readyState >= 2;
+        const delta = Math.abs(el.currentTime - position);
+        const rank = (playing ? 8 : 0) + (!el.muted ? 2 : 0) +
+          (Number.isFinite(delta) ? 4 / (1 + delta) : 0);
+        if (rank >= score) { best = el; score = rank; }
+      }
+      return best;
     },
 
     _computeDeckVolume(linearLevel) {
@@ -588,10 +639,28 @@
       return this._CD?.getSetting("audio:logVolume", true) ? AudioMath.curveVolume(limited, exp) : limited;
     },
 
+    _applyFade(norm, fade, current) {
+      // Apply the fade after the volume curve. Deezer keeps the user's slider
+      // value, including any manual changes made during the transition.
+      const active = fade < 1 && this._findActiveAudio();
+      const direct = active && this._media?.has(active);
+      const gain = direct ? fade : 1;
+      if (this._mainFade !== gain) {
+        this._mainFade = gain;
+        for (const el of this._media?.keys() || []) el.volume = el.volume;
+      }
+      this._CD.volume.apply("audio", norm * (direct ? 1 : fade), current);
+    },
+
     _stopShadowDeck() {
       const sh = this._shadow;
       if (!sh) return;
       this._shadow = null;
+      if (sh.fading && sh.title) {
+        const seconds = Math.max(0, Math.min(sh.duration, sh.audio.currentTime - sh.confirmedAt));
+        this._recordTransition(sh.title, sh.confirmed ?
+          `наложение ${seconds.toFixed(1)} с` : "совместное воспроизведение не подтверждено");
+      }
       try { sh.audio.pause(); } catch {}
       try { sh.audio.removeAttribute("src"); sh.audio.load(); } catch {}
       if (sh.objectUrl && typeof URL !== "undefined") {
@@ -608,6 +677,8 @@
       if (!src) return;
       const mse = this._mseUrls?.get(src)?.deref();
       const audio = new Audio();
+      this._copies ??= new WeakSet();
+      this._copies.add(audio);
       audio.preload = "auto";
       audio.volume = 0;
 
@@ -622,6 +693,13 @@
         started: false
       };
       this._shadow = state;
+      const failed = () => {
+        if (this._shadow !== state) return;
+        this._overlapTriggeredFor = trackId;
+        this._transitionStatus("Ошибка буфера копии. Использовано затухание.");
+        this._stopShadowDeck();
+      };
+      audio.addEventListener?.("error", failed, { once: true });
 
       if (mse && mse.mimeType && mse.chunks.length > 0 && typeof MediaSource !== "undefined") {
         try {
@@ -648,7 +726,7 @@
                   if (sb.timestampOffset !== chunk.offset) sb.timestampOffset = chunk.offset;
                   sb.appendBuffer(chunk.data);
                 } catch {
-                  this._stopShadowDeck();
+                  failed();
                 }
               };
               // Keep accepting late segments until the required interval is buffered.
@@ -656,17 +734,17 @@
               state.finish = () => {
                 if (ms.readyState === "open" && !sb.updating) ms.endOfStream();
               };
-              sb.addEventListener("error", () => { if (this._shadow === state) this._stopShadowDeck(); });
+              sb.addEventListener("error", failed);
               sb.addEventListener("updateend", next);
               next();
             } catch {
-              this._stopShadowDeck();
+              failed();
             }
           }, { once: true });
           audio.src = objUrl;
           return;
         } catch {
-          this._stopShadowDeck();
+          failed();
           return;
         }
       }
@@ -675,9 +753,6 @@
       if (!src.startsWith("blob:") || !this._mseUrls?.has(src)) {
         audio.addEventListener("canplay", () => {
           if (this._shadow === state) state.ready = true;
-        }, { once: true });
-        audio.addEventListener("error", () => {
-          if (this._shadow === state) this._stopShadowDeck();
         }, { once: true });
         audio.src = src;
       }
@@ -700,7 +775,7 @@
             this._transitionStatus(`Ожидание конца трека. Доступно ${available.toFixed(1)} из ${needed.toFixed(1)} с. ${report}`);
             if (!sh.reported) {
               sh.reported = true;
-              console.info("[DeezerPulse] Crossfade", report);
+              this._CD.diag("crossfade", report);
             }
             return;
           }
@@ -730,7 +805,10 @@
       const CD = this._CD;
       let sh = this._shadow;
       if (!sh?.fading) {
-        if (!st.playing || remaining > duration + 1.8 || remaining <= 0.2) {
+        if (!st.playing || remaining > duration + this._prepareAhead || remaining <= 0.2) {
+          if (sh && !sh.ready && remaining <= 0.2) {
+            this._transitionStatus("Буфер копии не успел загрузиться. Использовано затухание.");
+          }
           if (sh) this._stopShadowDeck();
           return false;
         }
@@ -768,6 +846,8 @@
         }
         sh.start = sh.audio.currentTime;
         sh.duration = sh.end == null ? remaining : sh.end - sh.start;
+        const copyLeft = sh.audio.duration - sh.start;
+        if (copyLeft > 0) sh.duration = Math.min(sh.duration, copyLeft);
         if (sh.duration <= 0.2) {
           this._stopShadowDeck();
           return false;
@@ -786,6 +866,8 @@
           return false;
         }
         sh.fading = true;
+        sh.title = st.song.title || st.song.id;
+        this._attempt = null;
         sh.waiting = true;
         this._transitionStatus("Копия играет. Ожидание следующего трека.");
       }
@@ -794,7 +876,7 @@
     },
 
     _fadeShadow(sh, current, smooth) {
-      const progress = (sh.audio.currentTime - sh.start) / sh.duration;
+      const progress = Math.max(0, (sh.audio.currentTime - sh.start) / sh.duration);
       if (progress >= 1 || sh.audio.ended || sh.audio.paused || Date.now() >= sh.deadline) {
         this._stopShadowDeck();
         return false;
@@ -811,8 +893,9 @@
           !this._pendingFadeIn && this._fadeIn) {
         if (main.currentTime > sh.previousMain && sh.audio.currentTime > sh.previousCopy) {
           sh.confirmed = true;
+          sh.confirmedAt = sh.audio.currentTime;
           this._transitionStatus("Оба плеера воспроизводят одновременно.");
-          console.info("[DeezerPulse] Crossfade overlap", sh.audio.currentTime, main.currentTime);
+          this._CD.diag("crossfade", "overlap", sh.audio.currentTime, main.currentTime);
         }
         sh.previousMain = main.currentTime;
         sh.previousCopy = sh.audio.currentTime;
@@ -845,7 +928,7 @@
       };
 
       this._popObserver = this._CD.on("dom:changes", (mutations) => {
-        if (this._media?.size && [...this._media.keys()].some(el => !el.isConnected && el !== this._playingAudio)) this._installLogVolume();
+        if (this._media?.size && [...this._media.keys()].some(el => !el.isConnected && !this._sources.has(el))) this._installLogVolume();
         for (const m of mutations) {
           for (const node of m.addedNodes) {
             tryInject(node);
@@ -933,6 +1016,7 @@
 
       ext.querySelector("#cd-pop-cf-on").addEventListener("change", (e) => {
         CD.setSetting("audio:crossfadeSec", e.target.checked ? 4 : 0);
+        this._reapplyLogVolume();
         CD.toast(e.target.checked ? "Плавные переходы включены (4 сек)" : "Плавные переходы выключены");
       });
 
@@ -990,14 +1074,13 @@
     _syncEq() {
       const CD = this._CD;
       const enabled = CD.getSetting("audio:eqEnabled", false) === true;
-      const gains = AudioMath.sanitizeEqGains(CD.getSetting("audio:eqGains", AudioMath.EQ_PRESETS.flat.gains));
-
       if (!enabled) {
         this._resetEqGains(false);
         return;
       }
+      const gains = AudioMath.sanitizeEqGains(CD.getSetting("audio:eqGains", AudioMath.EQ_PRESETS.flat.gains));
 
-      const audioEl = document.querySelector("audio");
+      const audioEl = this._findActiveAudio();
       if (!audioEl) return;
 
       if (this._eqAudioEl !== audioEl) {
@@ -1044,14 +1127,14 @@
 
       if (this._eqCtx?.state === "suspended") this._eqCtx.resume().catch(() => {});
       this._eqFilters.forEach((f, i) => {
-        f.gain.value = gains[i];
+        if (f.gain.value !== gains[i]) f.gain.value = gains[i];
       });
     },
 
     _resetEqGains() {
       if (this._eqFilters?.length) {
         this._eqFilters.forEach((f) => {
-          try { f.gain.value = 0; } catch {}
+          try { if (f.gain.value !== 0) f.gain.value = 0; } catch {}
         });
       }
     },
@@ -1110,10 +1193,10 @@
         const sh = this._shadow;
         if (sh?.fading && this._isOverlapEnabled()) {
           this._fadeShadow(sh, st?.volume, smooth);
-          CD.volume.apply("audio", 0.02, st?.volume ?? null);
+          this._applyFade(1, this._shadow ? 0.02 : 1, st?.volume ?? null);
         } else {
           this._stopShadowDeck();
-          CD.volume.apply("audio", 1, st?.volume ?? null);
+          this._applyFade(1, 1, st?.volume ?? null);
         }
         if (this._badge) this._badge.classList.remove("show");
         return;
@@ -1129,8 +1212,14 @@
         (st.position < 1 && this._lastPosition > 2 && this._lastPosition >= st.duration - 1 && st.duration > 0);
       if (changed) {
         const sh = this._shadow;
+        const wasFadingOut = Boolean(this._attempt);
+        if (this._attempt) {
+          this._recordTransition(this._attempt, this._lastTransition || "затухание");
+          this._attempt = null;
+        }
         const incoming = sh?.fading && (sh.waiting || sh.incomingId === song.id);
-        this._pendingFadeIn = Boolean(this._lastTrackId) && crossfadeSec > 0 && (incoming || st.position < 2);
+        this._pendingFadeIn = Boolean(this._lastTrackId) && crossfadeSec > 0 &&
+          (incoming || (wasFadingOut && st.position < 2));
         this._fadeIn = false;
         this._overlapTriggeredFor = "";
         if (incoming && this._pendingFadeIn) {
@@ -1147,8 +1236,20 @@
       let trackGain = song.gain;
       if (trackGain === null) {
         const localMap = this._getLocalGainMap();
-        const key = `${song.artist}::${song.title}`.toLowerCase();
-        if (Number.isFinite(localMap[key])) trackGain = localMap[key];
+        const artist = String(song.artist || "").trim().toLowerCase();
+        const title = String(song.title || "").trim().toLowerCase();
+        const keys = [
+          `${artist}::${title}`,
+          artist && title ? `${artist} - ${title}` : "",
+          artist && title ? `${artist} — ${title}` : "",
+          title
+        ];
+        for (const key of keys) {
+          if (key && Number.isFinite(localMap[key])) {
+            trackGain = localMap[key];
+            break;
+          }
+        }
       }
       const normMult = normalize ? AudioMath.normalizationMultiplier(trackGain, targetLufs) : 1;
 
@@ -1160,11 +1261,49 @@
         this._pendingFadeIn = this._fadeIn = false;
         this._stopShadowDeck();
       } else {
-        const remaining = st.duration - st.position;
-        if (!overlap || (!st.playing && !this._pendingFadeIn && !this._shadow?.waiting)) {
+        let remaining = st.duration - st.position;
+        const sh = this._shadow;
+        let allowOverlap = overlap;
+        let freshSource = false;
+        // MSE duration can include extra buffered data, or both media timestamps
+        // can share an offset. Compare the playhead and the time left separately.
+        if (!sh?.fading && st.playing && effFade > 0 && remaining <= effFade + this._prepareAhead) {
+          const main = this._findActiveAudio();
+          if (main) {
+            const pos = main.currentTime;
+            const mediaLeft = main.duration - pos;
+            const aligned = Math.abs(pos - st.position) <= 1.5 ||
+              (mediaLeft > 0 && Math.abs(mediaLeft - remaining) <= 1.5);
+            freshSource = pos < 2 && st.position > pos + 1.5;
+            allowOverlap = !main.seeking && !freshSource && aligned;
+            if (allowOverlap && !main.paused && mediaLeft >= 0 && Math.abs(mediaLeft - remaining) <= 1.5) {
+              remaining = mediaLeft;
+            }
+            if (overlap && !allowOverlap) {
+              this._stopShadowDeck();
+              const leftText = Number.isFinite(mediaLeft) ? `${mediaLeft.toFixed(1)} с` : "нет данных";
+              this._transitionStatus(freshSource ? "Ожидание позиции нового трека." :
+                `Затухание без наложения. Позиция Deezer ${st.position.toFixed(1)} с, аудио ${Number(pos).toFixed(1)} с, остаток аудио ${leftText}.`);
+            }
+          }
+        }
+        if (remaining > effFade || freshSource) this._attempt = null;
+        if (!freshSource && !sh?.fading && st.playing && effFade > 0 && remaining <= effFade && remaining > 0 && !this._attempt) {
+          this._attempt = song.title || song.id;
+          if (!overlap) this._transitionStatus("Плавное затухание.");
+        }
+        const outgoing = !st.playing && sh?.waiting && song.id === sh.trackId && this._findActiveAudio();
+        // nextSong can pause a fully buffered A before publishing B's ID.
+        // Explicit pauses stop the copy immediately via the handlers in setup.
+        const pausedOnA = outgoing?.paused && outgoing.readyState >= 3 &&
+          (outgoing.currentSrc || outgoing.src) === sh.sourceUrl;
+        if (pausedOnA) sh.pausedSince ??= Date.now();
+        else if (sh) sh.pausedSince = null;
+        if (!overlap || (pausedOnA && Date.now() - sh.pausedSince >= 400) ||
+            (!st.playing && !this._pendingFadeIn && !sh?.waiting)) {
           this._stopShadowDeck();
         }
-        const waiting = overlap && (this._shadow?.fading || effFade > 0) &&
+        const waiting = overlap && allowOverlap && (this._shadow?.fading || effFade > 0) &&
           this._updateShadow(st, remaining, effFade, normMult, smooth);
         if (this._pendingFadeIn && st.playing && effFade > 0 && (!this._shadow?.fading || st.position < 2)) {
           this._pendingFadeIn = false;
@@ -1174,22 +1313,19 @@
         if (waiting || this._pendingFadeIn) {
           fadeMult = 0.02;
         } else if (effFade > 0) {
-          if (st.position >= effFade) this._fadeIn = false;
-          if (remaining <= effFade && remaining >= 0) {
+          if (!freshSource && remaining <= effFade && remaining >= 0) {
             fadeMult = AudioMath.fadeOutFactor(1 - remaining / effFade, smooth);
           } else if (this._fadeIn) {
-            fadeMult = AudioMath.fadeInFactor(st.position / effFade, smooth);
-          }
-          // Compensate only when our volume setter applies the power curve.
-          if (fadeMult < 1 && this._media?.size && CD.getSetting("audio:logVolume", true) &&
-              this._media.has(this._findActiveAudio())) {
-            const exp = Math.max(1, Math.min(4, Number(CD.getSetting("audio:logVolumeExp", 2.5)) || 2.5));
-            fadeMult = Math.pow(fadeMult, 1 / exp);
+            const main = this._findActiveAudio();
+            const position = main && !main.paused && !main.seeking && Math.abs(main.currentTime - st.position) <= 1.5
+              ? main.currentTime : st.position;
+            if (position >= effFade) this._fadeIn = false;
+            fadeMult = AudioMath.fadeInFactor(position / effFade, smooth);
           }
           fadeMult = Math.max(0.02, fadeMult);
         }
       }
-      CD.volume.apply("audio", normMult * fadeMult, st.volume);
+      this._applyFade(normMult, fadeMult, st.volume);
 
       // Apply 10-band equalizer when enabled
       this._syncEq();
@@ -1201,9 +1337,10 @@
           const full = AudioMath.detectCodecLabel(song, st.audioFormat);
           const shortLbl = AudioMath.shortCodecLabel(song, st.audioFormat);
           const gainSuffix = normalize && trackGain !== null ? ` (${trackGain > 0 ? "+" : ""}${trackGain.toFixed(1)} dB)` : "";
-          this._badge.textContent = shortLbl;
-          this._badge.title = `${full}${gainSuffix}`;
-          this._badge.classList.add("show");
+          if (this._badge.textContent !== shortLbl) this._badge.textContent = shortLbl;
+          const title = `${full}${gainSuffix}`;
+          if (this._badge.title !== title) this._badge.title = title;
+          if (!this._badge.classList.contains("show")) this._badge.classList.add("show");
         } else {
           this._badge.classList.remove("show");
         }
@@ -1349,6 +1486,7 @@
           max: 12,
           step: 0.5,
           unit: " с",
+          onChange: () => this._reapplyLogVolume(),
           default: 0
         },
         {
@@ -1359,15 +1497,6 @@
           default: true
         }
       ]);
-      const statusTitle = document.createElement("div");
-      statusTitle.className = "cd-field-label";
-      statusTitle.style.marginTop = "14px";
-      statusTitle.textContent = "Состояние перехода";
-      cfCard.appendChild(statusTitle);
-      this._statusEl = document.createElement("div");
-      this._statusEl.className = "cd-field-label";
-      this._statusEl.textContent = this._lastTransition || "Пока нет данных о наложении.";
-      cfCard.appendChild(this._statusEl);
       el.appendChild(cfCard);
 
       const normCard = document.createElement("div");

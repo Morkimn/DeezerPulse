@@ -293,13 +293,24 @@ var srv=http.createServer(function(req,res){
       }
       if(req.url==="/devtools"){
         try{
-          var wins=e.BrowserWindow.getAllWindows();
-          var w=wins&&wins[0];
-          if(w&&w.webContents&&!w.webContents.isDestroyed()){
-            if(w.webContents.isDevToolsOpened())w.webContents.closeDevTools();
-            else w.webContents.openDevTools({mode:"detach"});
+          var targetWc=null;
+          var dtWc=e.webContents.getAllWebContents();
+          for(var di=0;di<dtWc.length;di++){
+            var dw=dtWc[di];
+            try{
+              if(dw&&!dw.isDestroyed()&&re.test(String(dw.getURL()||""))){targetWc=dw;break;}
+            }catch(_){}
           }
-          res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:Boolean(w)}));
+          if(!targetWc){
+            var wins=e.BrowserWindow.getAllWindows();
+            var w=wins&&wins[0];
+            if(w&&w.webContents&&!w.webContents.isDestroyed())targetWc=w.webContents;
+          }
+          if(targetWc){
+            if(targetWc.isDevToolsOpened())targetWc.closeDevTools();
+            else targetWc.openDevTools({mode:"detach"});
+          }
+          res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:Boolean(targetWc)}));
         }catch(_){res.writeHead(500);res.end();}
         return;
       }
@@ -469,7 +480,7 @@ e.app.on("web-contents-created",function(_ev,wc){
     var origWoh=wc.setWindowOpenHandler.bind(wc);
     wc.setWindowOpenHandler=function(handler){
       return origWoh(function(details){
-        if(details&&(details.frameName==="cd-miniplayer"||details.url==="about:blank")){
+        if(details&&details.frameName==="cd-miniplayer"){
           return {
             action:"allow",
             overrideBrowserWindowOptions:{

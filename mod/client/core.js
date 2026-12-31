@@ -31,7 +31,8 @@
       ["rpc", "Discord RPC", "статус интеграция"],
       ["modules", "Модули", "включить выключить"],
       ["plugins-sec", "Плагины и безопасность"],
-      ["updates", "Обновления", "git версия"]
+      ["updates", "Обновления", "git версия"],
+      ["logs", "Логи", "диагностика кроссфейд журнал отладка"]
     ]
   };
   const GROUP_ORDER = Object.keys(TAB_LAYOUT);
@@ -50,7 +51,8 @@
     rpc: '<rect x="2" y="6" width="20" height="12" rx="3"></rect><line x1="6" y1="12" x2="10" y2="12"></line><line x1="8" y1="10" x2="8" y2="14"></line><circle cx="15.5" cy="11" r="1"></circle><circle cx="17.5" cy="13" r="1"></circle>',
     modules: '<rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect>',
     "plugins-sec": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>',
-    updates: '<polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>'
+    updates: '<polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>',
+    logs: '<polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line>'
   };
   const DEFAULT_TAB_ICON = '<circle cx="12" cy="12" r="3"></circle><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"></path>';
 
@@ -85,15 +87,30 @@
     listeners: new Map(),
     pluginPermissions: new Map(),
     _cache: new Map(),
+    _logs: [],
     _panelOpen: false,
     _activeTab: "audio",
     _searchQuery: "",
 
+    _pushLog(level, args) {
+      const text = args.map(a => {
+        if (a instanceof Error) return a.stack || a.message;
+        if (typeof a === "object" && a !== null) {
+          try { return JSON.stringify(a); } catch { return String(a); }
+        }
+        return String(a);
+      }).join(" ");
+      this._logs.unshift({ at: Date.now(), level, text });
+      if (this._logs.length > 200) this._logs.length = 200;
+    },
+
     log(...args) {
+      this._pushLog("info", args);
       console.log("[CleanDeezer]", ...args);
     },
 
     diag(...args) {
+      this._pushLog("diag", args);
       if (this.getSetting("system:verboseDiag", false)) {
         console.info("[CleanDeezer:diag]", ...args);
       }
@@ -239,6 +256,16 @@
       }
     },
 
+    _playerPollDelay() {
+      const audio = this.modules.get("audio");
+      const st = this._lastState;
+      const seconds = audio?.active && Number(this.getSetting("audio:crossfadeSec", 0));
+      if (seconds > 0 && (audio._shadow?.fading || (st?.playing &&
+          (audio._pendingFadeIn || audio._fadeIn ||
+            (st.duration > 4 && st.duration - st.position <= seconds + 3))))) return 60;
+      return this._saving ? 1000 : 250;
+    },
+
     _startMonitoring() {
       const observer = new MutationObserver(records => {
         this.emit("dom:changes", records);
@@ -255,9 +282,8 @@
       this.every(2000, () => this.syncTheme(), true);
       const poll = () => {
         this._saving = document.hidden && this.getSetting("system:eco", true);
-        const fading = this.modules.get("audio")?.active && this.getSetting("audio:crossfadeSec", 0) > 0;
         try { this._samplePlayer(); } catch (error) { this.diag("player", error); }
-        setTimeout(poll, fading ? 60 : this._saving ? 1000 : 250);
+        setTimeout(poll, this._playerPollDelay());
       };
       poll();
     },
@@ -404,17 +430,20 @@
       pause() {
         const p = this.raw();
         if (p?.control?.pause) {
-          p.control.pause();
+          if (p.control.pause() === false) return false;
+          CD.emit("player:pause-request");
           return true;
         }
         const btn = document.querySelector('[data-testid="play_button_pause"]');
-        if (btn) {
+        if (btn && !btn.disabled && btn.getAttribute?.("aria-disabled") !== "true") {
           btn.click();
+          CD.emit("player:pause-request");
           return true;
         }
         const audio = document.querySelector("audio");
         if (audio && !audio.paused) {
           audio.pause();
+          CD.emit("player:pause-request");
           return true;
         }
         return false;
@@ -423,19 +452,17 @@
       togglePlay() {
         const p = this.raw();
         const playing = Boolean(p?.isPlaying?.());
-        if (playing) {
-          if (p?.control?.pause) { p.control.pause(); return true; }
-          const btn = document.querySelector('[data-testid="play_button_pause"]');
-          if (btn) { btn.click(); return true; }
-        } else {
-          if (p?.control?.play) { p.control.play(); return true; }
-          const btn = document.querySelector('[data-testid="play_button_play"]');
-          if (btn) { btn.click(); return true; }
-        }
+        if (playing) return this.pause();
+        if (p?.control?.play) { p.control.play(); return true; }
+        const btn = document.querySelector('[data-testid="play_button_play"]');
+        if (btn) { btn.click(); return true; }
         const audio = document.querySelector("audio");
         if (audio) {
           if (audio.paused) audio.play().catch(() => {});
-          else audio.pause();
+          else {
+            audio.pause();
+            CD.emit("player:pause-request");
+          }
           return true;
         }
         return false;
@@ -451,9 +478,9 @@
 
       next() {
         const p = this.raw();
-        if (p?.control?.nextSong) { p.control.nextSong(); return true; }
+        if (p?.control?.nextSong) return p.control.nextSong() !== false;
         const btn = document.querySelector('[data-testid="next_track_button"]');
-        if (btn) { btn.click(); return true; }
+        if (btn && !btn.disabled && btn.getAttribute?.("aria-disabled") !== "true") { btn.click(); return true; }
         return false;
       },
 
@@ -625,15 +652,15 @@
       this.modules.set(entry.id, entry);
     },
 
-    registerTab(id, { title, group = "Общие", order = 50, render }) {
+    registerTab(id, { title, group = "Общие", order = 50, render, hidden }) {
       for (const [section, entries] of Object.entries(TAB_LAYOUT)) {
         const index = entries.findIndex(entry => entry[0] === id);
         if (index < 0) continue;
         const [, label, keywords = ""] = entries[index];
-        this.tabs.set(id, { id, title: label, group: section, order: index, keywords, render });
+        this.tabs.set(id, { id, title: label, group: section, order: index, keywords, render, hidden });
         return;
       }
-      this.tabs.set(id, { id, title, group, order, render });
+      this.tabs.set(id, { id, title, group, order, render, hidden });
     },
 
     isEnabled(id) {
@@ -1351,6 +1378,7 @@
       bodyEl.innerHTML = "";
       let found = 0;
       for (const tab of this.tabs.values()) {
+        if (tab.hidden?.()) continue;
         if (![tab.group, tab.title, tab.keywords].join(" ").toLowerCase().includes(q)) continue;
         const link = document.createElement("button");
         link.className = "cd-nav-item";
@@ -1446,9 +1474,10 @@
       const bodyEl = document.getElementById("cd-panel-body");
       if (!sidebarEl || !titleEl || !bodyEl) return;
 
-      if (!this.tabs.has(this._activeTab)) this._activeTab = "modules";
+      if (!this.tabs.has(this._activeTab) || this.tabs.get(this._activeTab)?.hidden?.()) this._activeTab = "modules";
       const groups = new Map();
       for (const tab of this.tabs.values()) {
+        if (tab.hidden?.()) continue;
         const g = tab.group || "Общие";
         if (!groups.has(g)) groups.set(g, []);
         groups.get(g).push(tab);

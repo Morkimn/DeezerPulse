@@ -899,7 +899,13 @@
       const list = await this._CD.net.json(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
         ttl: 24 * 60 * 60 * 1000
       }).catch(() => null);
-      const best = LyricsMatcher.pickBest(list, song);
+      // Only replace an exact plain text with a synced copy of the same song.
+      const candidates = exact?.plainLyrics && Array.isArray(list)
+        ? list.filter(c => c?.syncedLyrics &&
+            LyricsMatcher.clean(c.trackName) === LyricsMatcher.clean(song.title) &&
+            LyricsMatcher.clean(c.artistName) === LyricsMatcher.clean(song.artist))
+        : list;
+      const best = LyricsMatcher.pickBest(candidates, song);
       if (best) return { ...best, label: "LRCLIB (расширенный)" };
       return exact ? { ...exact, label: "LRCLIB" } : null;
     },

@@ -119,8 +119,8 @@
         this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
       }, true);
       this._bootMarkTimers = [
-        setTimeout(() => { this._markSidebarLayout(); this._markFlowFirst(); }, 500),
-        setTimeout(() => { this._markSidebarLayout(); this._markFlowFirst(); }, 1500)
+        setTimeout(() => this._syncLayoutMarks(), 500),
+        setTimeout(() => this._syncLayoutMarks(), 1500)
       ];
     },
 
@@ -202,6 +202,17 @@
     _clearFlowMarks() {
       for (const attr of ["data-cd-home-rows", "data-cd-flow-row"]) {
         document.querySelectorAll(`[${attr}="1"]`).forEach((el) => el.removeAttribute(attr));
+      }
+    },
+
+    _syncLayoutMarks() {
+      const CD = this._CD;
+      if (!CD) return;
+      if (CD.getSetting("visuals:cleanSidebarHeader", true) !== false || CD.getSetting("visuals:yandexSidebar", true) !== false) {
+        this._markSidebarLayout();
+      }
+      if (CD.getSetting("visuals:flowFirst", true) !== false) {
+        this._markFlowFirst();
       }
     },
 
@@ -362,15 +373,7 @@
         }
         CD.addStyle("visuals-sidebar", sbCss);
         this._markSidebarLayout();
-        if (!this._sbObserver) {
-          this._sbObserver = this._CD.on("dom:layout", () => {
-            this._markSidebarLayout();
-            this._markFlowFirst();
-          });
-        }
       } else {
-        this._sbObserver?.();
-        this._sbObserver = null;
         this._clearSidebarMarks();
         CD.removeStyle("visuals-sidebar");
       }
@@ -390,12 +393,18 @@
           `
         );
         this._markFlowFirst();
-        if (!this._sbObserver) {
-          this._sbObserver = this._CD.on("dom:layout", () => this._markFlowFirst());
-        }
       } else {
         this._clearFlowMarks();
         CD.removeStyle("visuals-flow");
+      }
+
+      if (cleanSidebar || yandexSidebar || flowFirst) {
+        if (!this._sbObserver) {
+          this._sbObserver = this._CD.on("dom:layout", () => this._syncLayoutMarks());
+        }
+      } else {
+        this._sbObserver?.();
+        this._sbObserver = null;
       }
 
       this._applyPreset(false);
