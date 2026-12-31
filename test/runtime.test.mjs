@@ -1256,12 +1256,12 @@ test("home section sorting pins chosen blocks first and preserves custom order",
   const mod = cd.modules.get("visuals");
   mod._CD = cd;
   const keys = ["recent", "made-for-you", "flow", "charts"];
-  // Default: flowFirst pins flow to top
+  // Default: flowFirst puts flow to top
   const def = mod._getHomeConfig();
-  assert.deepEqual([...mod._sortHomeKeys(keys, def.pinned, def.order)], ["flow", "recent", "made-for-you", "charts"]);
+  assert.deepEqual([...mod._sortHomeKeys(keys, def.order)], ["flow", "recent", "made-for-you", "charts"]);
 
-  // Custom: pin charts + custom order puts pinned first, then ordered unpinned
-  const sorted = [...mod._sortHomeKeys(keys, new Set(["charts"]), ["made-for-you", "recent", "flow"])];
+  // Custom order preserves user arrangement and appends unknown blocks
+  const sorted = [...mod._sortHomeKeys(keys, ["charts", "made-for-you", "recent"])];
   assert.deepEqual(sorted, ["charts", "made-for-you", "recent", "flow"]);
 
   // Home route guard
