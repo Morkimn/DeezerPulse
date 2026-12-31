@@ -245,6 +245,7 @@
       },
 
       attachAnalyser() {
+        if (!this.active) return false;
         const audioEl = this._findActiveAudio?.();
         if (!audioEl) return false;
         const eqOn = this._CD?.getSetting("audio:eqEnabled", false) === true;

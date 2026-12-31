@@ -1184,6 +1184,24 @@ test("all built-in modules start and stop twice without leftover subscriptions",
   }
 });
 
+test("Flow playback skips the analyser when audio is disabled", () => {
+  const { cd, mod } = runtime("audio", "flow");
+  const audio = mod("audio"), flow = mod("flow");
+  flow._CD = cd;
+  audio.active = false;
+  let plays = 0, graphs = 0;
+  flow._startNativeFlow = () => plays++;
+  audio._findActiveAudio = () => ({ src: "blob:test" });
+  audio._ensureAudioGraph = () => { graphs++; return true; };
+  flow._onHeroPlayClick();
+  assert.equal(plays, 1);
+  assert.equal(graphs, 0);
+  audio.active = true;
+  flow._onHeroPlayClick();
+  assert.equal(plays, 2);
+  assert.equal(graphs, 1);
+});
+
 test("EQ attaches to detached audio and local gain matches filename format", () => {
   const { cd, ctx } = runtime("audio");
   const mod = cd.modules.get("audio");
