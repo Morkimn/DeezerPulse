@@ -170,6 +170,148 @@
       return m ? `${h} ч ${m} мин` : `${h} ч`;
     },
 
+    _exportWrappedCard(stats) {
+      const CD = this._CD;
+      const canvas = document.createElement("canvas");
+      const W = 900, H = 1120;
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return CD.toast("Canvas недоступен");
+
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, "#0f0e17");
+      grad.addColorStop(0.55, "#191326");
+      grad.addColorStop(1, "#0c0c10");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      const glow1 = ctx.createRadialGradient(180, 140, 20, 180, 140, 420);
+      glow1.addColorStop(0, "rgba(162, 56, 255, 0.38)");
+      glow1.addColorStop(1, "rgba(162, 56, 255, 0)");
+      ctx.fillStyle = glow1;
+      ctx.fillRect(0, 0, W, H);
+
+      const glow2 = ctx.createRadialGradient(760, 880, 20, 760, 880, 380);
+      glow2.addColorStop(0, "rgba(255, 64, 152, 0.24)");
+      glow2.addColorStop(1, "rgba(255, 64, 152, 0)");
+      ctx.fillStyle = glow2;
+      ctx.fillRect(0, 0, W, H);
+
+      const roundRect = (x, y, w, h, r) => {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+      };
+      const trunc = (text, maxW) => {
+        let s = String(text || "");
+        if (ctx.measureText(s).width <= maxW) return s;
+        while (s.length > 1 && ctx.measureText(s + "…").width > maxW) s = s.slice(0, -1);
+        return s + "…";
+      };
+
+      const periodLabel = this._period === "7d" ? "ЗА 7 ДНЕЙ" : this._period === "30d" ? "ЗА 30 ДНЕЙ" : "ЗА ВСЁ ВРЕМЯ";
+      ctx.font = "600 16px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(162, 56, 255, 0.24)";
+      roundRect(56, 56, 172, 36, 18);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(162, 56, 255, 0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = "#e7d4ff";
+      ctx.fillText(periodLabel, 82, 80);
+
+      ctx.font = "700 44px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Мои итоги Deezer", 56, 150);
+
+      // 3 KPI cards
+      const kpis = [
+        ["ПРОСЛУШИВАНИЙ", String(stats.totalPlays)],
+        ["ВРЕМЯ В МУЗЫКЕ", this._formatTime(stats.totalMinutes)],
+        ["АРТИСТОВ", String(stats.uniqueArtists)]
+      ];
+      kpis.forEach(([label, val], i) => {
+        const x = 56 + i * 268;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+        roundRect(x, 184, 252, 114, 18);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+        ctx.fillText(label, x + 22, 218);
+        ctx.font = "700 32px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = i === 0 ? "#c88bff" : "#ffffff";
+        ctx.fillText(trunc(val, 210), x + 22, 270);
+      });
+
+      // Top 5 Artists
+      ctx.font = "700 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Топ артистов", 56, 356);
+      const topA = stats.topArtists.slice(0, 5);
+      const maxSec = Math.max(1, topA[0]?.seconds || 1);
+      topA.forEach((a, i) => {
+        const y = 382 + i * 62;
+        ctx.font = "600 18px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "#f4f4f8";
+        ctx.fillText(trunc(`${i + 1}. ${a.name}`, 560), 56, y + 18);
+        ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.62)";
+        const meta = `${a.plays} · ${this._formatTime(Math.round(a.seconds / 60))}`;
+        ctx.fillText(meta, W - 56 - ctx.measureText(meta).width, y + 18);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        roundRect(56, y + 30, W - 112, 8, 4);
+        ctx.fill();
+        const barW = Math.max(24, Math.round((a.seconds / maxSec) * (W - 112)));
+        const bg = ctx.createLinearGradient(56, 0, 56 + barW, 0);
+        bg.addColorStop(0, i === 0 ? "#a238ff" : "#7c5cff");
+        bg.addColorStop(1, i === 0 ? "#ff4d9e" : "#b18cff");
+        ctx.fillStyle = bg;
+        roundRect(56, y + 30, barW, 8, 4);
+        ctx.fill();
+      });
+
+      // Top 5 Tracks
+      ctx.font = "700 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Топ треков", 56, 734);
+      const topT = stats.topTracks.slice(0, 5);
+      topT.forEach((t, i) => {
+        const y = 758 + i * 56;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+        roundRect(56, y, W - 112, 46, 12);
+        ctx.fill();
+        ctx.font = "600 17px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(trunc(`${i + 1}. ${t.title}`, 440), 74, y + 29);
+        ctx.font = "400 15px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+        ctx.fillText(trunc(t.artist, 220), 530, y + 29);
+        ctx.font = "600 16px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = "#c88bff";
+        const cnt = String(t.plays);
+        ctx.fillText(cnt, W - 74 - ctx.measureText(cnt).width, y + 29);
+      });
+
+      // Footer
+      ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.42)";
+      ctx.fillText(`DeezerPulse v${CD.version} · ${new Date().toLocaleDateString()}`, 56, H - 36);
+
+      canvas.toBlob((blob) => {
+        if (!blob) return CD.toast("Не удалось сохранить PNG");
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `deezerpulse-stats-${this._period}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        CD.toast("Карточка статистики сохранена (PNG)");
+      }, "image/png");
+    },
+
     async _render(el) {
       const CD = this._CD;
       el.innerHTML = `<div class="cd-card"><div class="cd-muted">Загрузка локальной статистики...</div></div>`;
@@ -182,23 +324,29 @@
 
       el.innerHTML = "";
 
-      /* Period switcher */
+      /* Period switcher + Wrapped PNG export */
       const bar = document.createElement("div");
       bar.className = "cd-row";
-      bar.style.marginBottom = "12px";
+      bar.style.cssText = "margin-bottom:12px;flex-wrap:wrap;gap:8px";
       bar.innerHTML = `
-        <div style="display:flex;gap:8px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="cd-btn ${this._period === "7d" ? "" : "secondary"}" data-p="7d">7 дней</button>
           <button type="button" class="cd-btn ${this._period === "30d" ? "" : "secondary"}" data-p="30d">30 дней</button>
           <button type="button" class="cd-btn ${this._period === "all" ? "" : "secondary"}" data-p="all">Всё время</button>
         </div>
-        <span class="cd-muted" style="font-variant-numeric:tabular-nums">Записей в базе: ${records.length}</span>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="cd-muted" style="font-variant-numeric:tabular-nums">Записей: ${records.length}</span>
+          ${stats.totalPlays ? '<button type="button" class="cd-btn" id="cd-stats-export">Карточка PNG</button>' : ""}
+        </div>
       `;
       bar.querySelectorAll("button[data-p]").forEach((btn) => {
         btn.addEventListener("click", () => {
           this._period = btn.dataset.p;
           this._render(el);
         });
+      });
+      bar.querySelector("#cd-stats-export")?.addEventListener("click", () => {
+        this._exportWrappedCard(stats);
       });
       el.appendChild(bar);
 

@@ -990,6 +990,41 @@ test("queue keeps order, repeats and active index, rejects missing IDs", () => {
   assert.equal(q._capture("invalid"), null);
 });
 
+test("lyrics ignore artist metadata and stop waiting for slow karaoke after three seconds", async () => {
+  const { cd, ctx, mod } = runtime("lyrics");
+  const lyrics = mod("lyrics");
+  lyrics._CD = cd;
+  const body = {};
+  lyrics._overlay = { querySelector: sel => sel === "#cd-lyr-body" ? body : { style: {} } };
+  lyrics._updateOffsetUi = () => {};
+  cd.dz.coverUrl = () => "";
+  lyrics._fetchLrclib = async () => null;
+  ctx.document.querySelectorAll = sel => sel.includes(" p")
+    ? [{ textContent: "15 147 поклонников · San Francisco, US · Выпущено 06.02.2026" }] : [];
+  assert.equal(lyrics._tryDeezerDomLyrics(), null);
+  ctx.window.CleanDeezerSpicyLyrics.fetch = () => new Promise(() => {});
+  ctx.setTimeout = (fn, delay) => { assert.equal(delay, 3000); fn(); };
+  await lyrics._loadTrack({ id: "1", title: "Song", artist: "Artist" });
+  assert.match(body.innerHTML, />Текст не найден</);
+  ctx.document.querySelectorAll = sel => sel === '[data-testid="lyrics_line"]' ? [{ textContent: "Short verse" }] : [];
+  assert.equal(lyrics._tryDeezerDomLyrics().plainLyrics, "Short verse");
+});
+
+test("extended lyrics start both queries together and return exact synced lyrics without waiting for search", async () => {
+  const { cd, ctx, mod } = runtime("lyrics");
+  ctx.URLSearchParams = URLSearchParams;
+  const lyrics = mod("lyrics");
+  lyrics._CD = cd;
+  const calls = [];
+  cd.net.json = (url, options) => {
+    calls.push(options.timeoutMs);
+    return url.includes("/get?") ? Promise.resolve({ syncedLyrics: "exact" }) : new Promise(() => {});
+  };
+  const pending = lyrics._requestLyrics({ title: "Song", artist: "Artist" }, "extended");
+  assert.deepEqual(calls, [2500, 2500]);
+  assert.equal((await pending).syncedLyrics, "exact");
+});
+
 test("extended lyrics only replace exact plain text with a matching synced result", async () => {
   const { cd, ctx, mod } = runtime("lyrics");
   ctx.URLSearchParams = URLSearchParams;
@@ -1270,3 +1305,49 @@ test("home section sorting pins chosen blocks first and preserves custom order",
   ctx.location = { pathname: "/ru/profile/123/loved" };
   assert.equal(mod._isHomeRoute(), false);
 });
+
+test("Spicy Lyrics parser handles word/syllable timing and rejects line-only payloads", () => {
+  const { ctx } = runtime("lyrics");
+  const spicy = ctx.window.CleanDeezerSpicyLyrics;
+  assert.ok(spicy);
+
+  // LyricsPlus Word payload (joins split syllables "e"+"nough" into one word)
+  const lp = spicy.parseLyricsPlusPayload({
+    type: "Word",
+    lyrics: [
+      {
+        time: 1000,
+        duration: 1200,
+        text: "Long enough",
+        element: { singer: "v1" },
+        syllabus: [
+          { time: 1000, duration: 300, text: "Long " },
+          { time: 1300, duration: 250, text: "e" },
+          { time: 1550, duration: 650, text: "nough" }
+        ]
+      },
+      {
+        time: 2400,
+        duration: 900,
+        text: "Oh yeah",
+        element: { singer: "v2" },
+        syllabus: [
+          { time: 2400, duration: 400, text: "Oh " },
+          { time: 2800, duration: 500, text: "yeah" }
+        ]
+      }
+    ]
+  });
+  assert.ok(lp);
+  assert.equal(lp.mode, "syllable");
+  assert.equal(lp.lines.length, 2);
+  assert.equal(lp.lines[0].words.length, 2);
+  assert.equal(lp.lines[0].words[1].text, "enough");
+  assert.equal(lp.lines[0].words[1].syllables.length, 2);
+  assert.equal(lp.lines[1].opposite, true);
+
+  // Line-only payload must be rejected so fake karaoke never activates
+  assert.equal(spicy.parseLyricsPlusPayload({ type: "Line", lyrics: [{ time: 1000, duration: 1000, text: "Hi" }] }), null);
+  assert.equal(spicy.parseSpicyPayload({ Body: { Type: "Line", Content: [] } }), null);
+});
+

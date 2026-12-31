@@ -153,6 +153,14 @@
             label: "Громкость при переходе: ровнее (Equal-Power)",
             hint: "Меньше проседает громкость в середине перехода (cos/sin)",
             default: true
+          },
+          {
+            key: "audio:playPauseFade",
+            type: "toggle",
+            label: "Плавный старт и пауза (~200 мс)",
+            hint: "Мягко затухает звук при паузе и плавно выводит при продолжении (не мешает кроссфейду)",
+            default: false,
+            onChange: () => this._reapplyLogVolume()
           }
         ]);
         el.appendChild(cfCard);

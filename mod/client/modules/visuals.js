@@ -108,7 +108,8 @@
         if (CD.getSetting("visuals:flowFirst", true) !== false) {
           this._markFlowFirst();
         }
-        if (CD.getSetting("visuals:dynamicAccent", true) === false) {
+        this._syncCoverAnim?.();
+        if (CD.getSetting("visuals:dynamicAccent", true) === false && CD.getSetting("visuals:bgMode", "cover") === "cover") {
           CD.removeStyle("visuals-accent");
           this._lastCover = "";
           return;
@@ -116,7 +117,7 @@
         const song = st?.song;
         if (!song?.cover || song.cover === this._lastCover) return;
         this._lastCover = song.cover;
-        this._sampleAccent(CD.dz.coverUrl(song.cover, 56));
+        this._sampleAccent(CD.dz.coverUrl(song.cover, 96));
       }, true);
       this._bootMarkTimers = [
         setTimeout(() => this._syncLayoutMarks(), 500),
@@ -134,6 +135,7 @@
       this._sbObserver = null;
       this._clearSidebarMarks();
       this._clearFlowMarks();
+      this._stopCoverAnim?.();
       CD.removeStyle("visuals");
       CD.removeStyle("visuals-sidebar");
       CD.removeStyle("visuals-flow");
@@ -259,7 +261,7 @@
       const rowMap = new Map();
       for (const child of list.children) {
         const k = child.getAttribute?.("data-cd-home-row");
-        if (k) rowMap.set(k, child);
+        if (k && !cfg.hidden.has(k)) rowMap.set(k, child);
       }
       const orderedKeys = this._sortHomeKeys([...rowMap.keys()], cfg.order);
       const orderedRows = orderedKeys.map((k) => rowMap.get(k)).filter(Boolean);
@@ -360,10 +362,15 @@
           el.style.transform = "";
         }
         if (commit && targetIdx !== fromIdx) {
+          const keepScroll = scrollEl ? scrollEl.scrollTop : 0;
           const srcKey = orderedKeys[fromIdx];
           orderedKeys.splice(fromIdx, 1);
           orderedKeys.splice(targetIdx, 0, srcKey);
           this._saveHomeConfig(orderedKeys);
+          if (scrollEl) {
+            scrollEl.scrollTop = keepScroll;
+            requestAnimationFrame(() => { if (scrollEl) scrollEl.scrollTop = keepScroll; });
+          }
         }
       };
 
@@ -383,7 +390,8 @@
     _clearFlowMarks() {
       this._cancelHomeDrag?.();
       this._clearHomeProximity();
-      for (const attr of ["data-cd-home-rows", "data-cd-flow-row", "data-cd-home-row", "data-cd-home-pinned"]) {
+      document.getElementById("cd-home-hidden-dock")?.remove();
+      for (const attr of ["data-cd-home-rows", "data-cd-flow-row", "data-cd-home-row", "data-cd-home-pinned", "data-cd-home-hidden"]) {
         document.querySelectorAll(`[${attr}]`).forEach((el) => {
           el.removeAttribute(attr);
           if (attr === "data-cd-home-row") {
@@ -421,6 +429,13 @@
       return tid || `section-${idx}`;
     },
 
+    _sectionLabel(row, key) {
+      const h = row?.querySelector?.('h1, h2, h3, h4, [role="heading"]');
+      const txt = (h?.textContent || "").replace(/\s+/g, " ").trim();
+      if (txt) return txt.slice(0, 48);
+      return key === "flow" ? "Flow" : key;
+    },
+
     _getHomeConfig() {
       const CD = this._CD;
       const customized = CD.getSetting("visuals:homeCustomized", false) === true;
@@ -428,14 +443,264 @@
       if (!customized && CD.getSetting("visuals:flowFirst", true) !== false && !order.includes("flow")) {
         order.unshift("flow");
       }
-      return { order };
+      const hidden = new Set(CD.getSetting("visuals:homeHidden", []) || []);
+      const labels = { ...(CD.getSetting("visuals:homeLabels", {}) || {}) };
+      return { order, hidden, labels };
     },
 
-    _saveHomeConfig(order) {
+    _saveHomeConfig(order, hiddenSet, labels) {
       const CD = this._CD;
       CD.setSetting("visuals:homeCustomized", true);
-      CD.setSetting("visuals:homeOrder", order);
+      if (order) CD.setSetting("visuals:homeOrder", order);
+      if (hiddenSet) CD.setSetting("visuals:homeHidden", [...hiddenSet]);
+      if (labels) CD.setSetting("visuals:homeLabels", labels);
       this._markFlowFirst();
+    },
+
+    _hideHomeBlock(row, key) {
+      const cfg = this._getHomeConfig();
+      cfg.hidden.add(key);
+      cfg.labels[key] = this._sectionLabel(row, key);
+      this._saveHomeConfig(cfg.order, cfg.hidden, cfg.labels);
+    },
+
+    _restoreHomeBlock(key) {
+      const cfg = this._getHomeConfig();
+      const list = document.querySelector('[data-cd-home-rows="1"]');
+      const scrollEl = list ? this._findScrollContainer(list) : null;
+      const keepScroll = scrollEl ? scrollEl.scrollTop : 0;
+      cfg.hidden.delete(key);
+      this._saveHomeConfig(cfg.order, cfg.hidden, cfg.labels);
+      if (scrollEl) {
+        scrollEl.scrollTop = keepScroll;
+        requestAnimationFrame(() => { if (scrollEl) scrollEl.scrollTop = keepScroll; });
+      }
+    },
+
+    _startDockCardDrag(key, label, startEvent) {
+      if (this._draggingHome) return;
+      const list = document.querySelector('[data-cd-home-rows="1"]');
+      const cfg = this._getHomeConfig();
+      const rowMap = new Map();
+      if (list) {
+        for (const child of list.children) {
+          const k = child.getAttribute?.("data-cd-home-row");
+          if (k && !cfg.hidden.has(k)) rowMap.set(k, child);
+        }
+      }
+      const orderedKeys = this._sortHomeKeys([...rowMap.keys()], cfg.order);
+      const orderedRows = orderedKeys.map((k) => rowMap.get(k)).filter(Boolean);
+      const rects = orderedRows.map((el) => el.getBoundingClientRect());
+      const listRect = list ? list.getBoundingClientRect() : { left: 260, width: Math.max(320, (window.innerWidth || 1024) - 300) };
+      const scrollEl = list ? this._findScrollContainer(list) : null;
+      const startScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+      const slotShift = 72;
+
+      let curX = startEvent.clientX;
+      let curY = startEvent.clientY;
+      let targetIdx = orderedRows.length;
+      let overDock = false;
+      let scrollRaf = 0;
+
+      const ghost = document.createElement("div");
+      ghost.id = "cd-home-dock-ghost";
+      ghost.innerHTML = `<span class="cd-home-hidden-grip">⋮⋮</span><span class="cd-home-dock-ghost-name"></span>`;
+      ghost.querySelector(".cd-home-dock-ghost-name").textContent = label;
+      document.body?.appendChild(ghost);
+      const gRect = ghost.getBoundingClientRect();
+      const halfW = (gRect.width || 160) / 2;
+      const halfH = (gRect.height || 36) / 2;
+
+      const slot = document.createElement("div");
+      slot.id = "cd-home-drop-slot";
+      slot.textContent = label;
+      document.body?.appendChild(slot);
+
+      this._draggingHome = true;
+      document.body?.classList.add("cd-home-dragging-body");
+      for (const el of orderedRows) el.classList.add("cd-home-shiftable");
+
+      const updateLayout = () => {
+        ghost.style.transform = `translate3d(${Math.round(curX - halfW)}px, ${Math.round(curY - halfH)}px, 0)`;
+
+        const dock = document.getElementById("cd-home-hidden-dock");
+        if (dock) {
+          const dr = dock.getBoundingClientRect();
+          overDock = curX >= dr.left - 16 && curX <= dr.right + 16 && curY >= dr.top - 12 && curY <= dr.bottom + 16;
+        } else {
+          overDock = false;
+        }
+        ghost.classList.toggle("over-dock", overDock);
+
+        if (overDock || !orderedRows.length) {
+          for (const el of orderedRows) el.style.transform = "";
+          slot.style.opacity = "0";
+          targetIdx = orderedRows.length;
+          return;
+        }
+
+        const curScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+        const scrollDelta = curScrollTop - startScrollTop;
+        let nextIdx = orderedRows.length;
+        for (let i = 0; i < rects.length; i++) {
+          const centerY = rects[i].top - scrollDelta + rects[i].height / 2;
+          if (curY < centerY) {
+            nextIdx = i;
+            break;
+          }
+        }
+        targetIdx = nextIdx;
+
+        for (let i = 0; i < orderedRows.length; i++) {
+          orderedRows[i].style.transform = i >= targetIdx ? `translate3d(0, ${slotShift}px, 0)` : "";
+        }
+
+        let slotY = rects[0].top - scrollDelta;
+        if (targetIdx > 0 && targetIdx < rects.length) {
+          slotY = rects[targetIdx].top - scrollDelta;
+        } else if (targetIdx >= rects.length) {
+          slotY = rects[rects.length - 1].bottom - scrollDelta + 10;
+        }
+        slot.style.left = `${Math.round(listRect.left)}px`;
+        slot.style.width = `${Math.round(Math.max(240, listRect.width))}px`;
+        slot.style.transform = `translate3d(0, ${Math.round(slotY + 8)}px, 0)`;
+        slot.style.opacity = "1";
+      };
+
+      const autoScroll = () => {
+        if (!this._draggingHome) return;
+        const scRect = scrollEl && scrollEl !== document.documentElement && scrollEl !== document.body
+          ? scrollEl.getBoundingClientRect()
+          : { top: 0, bottom: window.innerHeight || 800 };
+        const topZone = scRect.top + 110;
+        const bottomZone = Math.min(scRect.bottom, (window.innerHeight || 800) - 92) - 110;
+        let speed = 0;
+        if (!overDock && curY < topZone) {
+          speed = -Math.ceil(16 * Math.min(1, (topZone - curY) / 110));
+        } else if (!overDock && curY > bottomZone) {
+          speed = Math.ceil(16 * Math.min(1, (curY - bottomZone) / 110));
+        }
+        if (speed !== 0 && scrollEl) {
+          const prev = scrollEl.scrollTop;
+          scrollEl.scrollTop += speed;
+          if (scrollEl.scrollTop !== prev) updateLayout();
+        }
+        scrollRaf = requestAnimationFrame(autoScroll);
+      };
+
+      const onMove = (ev) => {
+        curX = ev.clientX;
+        curY = ev.clientY;
+        updateLayout();
+      };
+
+      const finish = (commit) => {
+        if (!this._draggingHome) return;
+        this._draggingHome = false;
+        this._cancelHomeDrag = null;
+        if (scrollRaf) cancelAnimationFrame(scrollRaf);
+        window.removeEventListener?.("pointermove", onMove);
+        window.removeEventListener?.("pointerup", onUp);
+        window.removeEventListener?.("pointercancel", onCancel);
+        window.removeEventListener?.("keydown", onKey);
+        document.body?.classList.remove("cd-home-dragging-body");
+        ghost.remove();
+        slot.remove();
+        for (const el of orderedRows) {
+          el.classList.remove("cd-home-shiftable");
+          el.style.transform = "";
+        }
+        if (commit && !overDock) {
+          const keepScroll = scrollEl ? scrollEl.scrollTop : 0;
+          const nextOrder = orderedKeys.filter((k) => k !== key);
+          const idx = Math.max(0, Math.min(nextOrder.length, targetIdx));
+          nextOrder.splice(idx, 0, key);
+          cfg.hidden.delete(key);
+          this._saveHomeConfig(nextOrder, cfg.hidden, cfg.labels);
+          if (scrollEl) {
+            scrollEl.scrollTop = keepScroll;
+            requestAnimationFrame(() => { if (scrollEl) scrollEl.scrollTop = keepScroll; });
+          }
+        }
+      };
+
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+      const onKey = (ev) => { if (ev.key === "Escape") finish(false); };
+
+      this._cancelHomeDrag = () => finish(false);
+      window.addEventListener?.("pointermove", onMove, { passive: true });
+      window.addEventListener?.("pointerup", onUp);
+      window.addEventListener?.("pointercancel", onCancel);
+      window.addEventListener?.("keydown", onKey);
+      updateLayout();
+      scrollRaf = requestAnimationFrame(autoScroll);
+    },
+
+    _renderHiddenDock(entries, hiddenSet, labels) {
+      const allowEdit = this._CD?.getSetting("visuals:homeLayout", true) !== false;
+      const entryByKey = new Map((entries || []).map((e) => [e.key, e]));
+      const hiddenKeys = [...(hiddenSet || [])];
+      let dock = document.getElementById("cd-home-hidden-dock");
+      if (!allowEdit || !hiddenKeys.length || !this._isHomeRoute()) {
+        dock?.remove();
+        return;
+      }
+      if (!dock) {
+        dock = document.createElement("div");
+        dock.id = "cd-home-hidden-dock";
+        document.body?.appendChild(dock);
+      }
+      const sig = hiddenKeys.join("|");
+      if (dock.dataset.sig === sig) return;
+      dock.dataset.sig = sig;
+      dock.innerHTML = `
+        <div class="cd-home-hidden-tray" id="cd-home-hidden-tray"></div>
+        <button type="button" class="cd-home-hidden-pill">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M1 1l22 22"/></svg>
+          <span>Скрытые блоки (${hiddenKeys.length})</span>
+        </button>
+      `;
+      const tray = dock.querySelector("#cd-home-hidden-tray");
+      for (const key of hiddenKeys) {
+        const entry = entryByKey.get(key);
+        const label = labels[key] || (entry ? this._sectionLabel(entry.row, key) : (key === "flow" ? "Flow" : key));
+        const card = document.createElement("div");
+        card.className = "cd-home-hidden-card";
+        card.title = "Нажмите, чтобы вернуть, или потяните вверх, чтобы сразу поставить на место";
+        card.innerHTML = `
+          <span class="cd-home-hidden-grip">⋮⋮</span>
+          <span class="cd-home-hidden-name"></span>
+          <span class="cd-home-hidden-plus">+</span>
+        `;
+        card.querySelector(".cd-home-hidden-name").textContent = label;
+        card.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          const startX = e.clientX, startY = e.clientY;
+          let moved = false;
+          const onMove = (mv) => {
+            if (Math.hypot(mv.clientX - startX, mv.clientY - startY) > 6) {
+              moved = true;
+              cleanup();
+              this._startDockCardDrag(key, label, mv);
+            }
+          };
+          const onUp = () => {
+            cleanup();
+            if (!moved) this._restoreHomeBlock(key);
+          };
+          const cleanup = () => {
+            window.removeEventListener?.("pointermove", onMove);
+            window.removeEventListener?.("pointerup", onUp);
+            window.removeEventListener?.("pointercancel", cleanup);
+          };
+          window.addEventListener?.("pointermove", onMove, { passive: true });
+          window.addEventListener?.("pointerup", onUp);
+          window.addEventListener?.("pointercancel", cleanup);
+        });
+        tray.appendChild(card);
+      }
     },
 
     _sortHomeKeys(keys, order) {
@@ -462,6 +727,9 @@
         ctrl.className = "cd-home-ctrl";
         ctrl.innerHTML = `
           <div class="cd-home-actions">
+            <button type="button" class="cd-home-btn cd-home-hide" title="Скрыть блок" aria-label="Скрыть блок">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
             <button type="button" class="cd-home-btn cd-home-up" title="Выше" aria-label="Выше">↑</button>
             <button type="button" class="cd-home-btn cd-home-down" title="Ниже" aria-label="Ниже">↓</button>
           </div>
@@ -473,6 +741,13 @@
           e.preventDefault();
           e.stopPropagation();
           this._startHomeDrag(row, e);
+        });
+
+        ctrl.querySelector(".cd-home-hide").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const k = row.getAttribute("data-cd-home-row");
+          if (k) this._hideHomeBlock(row, k);
         });
 
         const moveBy = (delta) => {
@@ -518,11 +793,22 @@
         this._clearFlowMarks();
         return;
       }
+      const cfg = this._getHomeConfig();
       const root = document.querySelector?.("#page_content, main") || document;
+      const isChrome = (el) => Boolean(
+        !el ||
+        el.id === "page_topbar" ||
+        el.id === "page_sidebar" ||
+        el.id === "page_player" ||
+        el.tagName === "HEADER" ||
+        el.tagName === "NAV" ||
+        el.getAttribute?.("role") === "banner" ||
+        el.querySelector?.('#page_topbar, [role="banner"], input[type="search"], [data-testid="search_input"]')
+      );
       const headings = root.querySelectorAll('h1, h2, h3, h4, [role="heading"], [data-testid*="flow" i]');
       let anchorHeading = null;
       for (const h of headings) {
-        if (h.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
+        if (h.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, #page_topbar, [data-cd-home-hidden=\"1\"]")) continue;
         const txt = (h.textContent || "").replace(/\s+/g, " ").trim();
         const tid = (h.getAttribute?.("data-testid") || "").toLowerCase();
         if (/^flow(\b|:|\s|—|-|$)/i.test(txt) || tid.includes("flow_section") || tid === "flow") {
@@ -531,14 +817,20 @@
         }
         if (!anchorHeading && txt.length >= 2) anchorHeading = h;
       }
-      if (!anchorHeading) return;
-      // Walk up past any single-child React wrappers until we hit the multi-section Home rows container
+      if (!anchorHeading) {
+        this._renderHiddenDock([], cfg.hidden, cfg.labels);
+        return;
+      }
+      // Walk up past any single-child React wrappers until we hit the multi-section Home rows container,
+      // but NEVER walk past #page_content / main into the global shell containing the search bar.
       let cur = anchorHeading.closest("section") || anchorHeading.parentElement;
       let list = null;
-      while (cur && cur.parentElement && cur.parentElement !== document.body && cur.parentElement !== document.documentElement) {
+      while (cur && cur !== root && cur.parentElement && cur.parentElement !== document.body && cur.parentElement !== document.documentElement) {
         const p = cur.parentElement;
         if (p.children.length >= 2) {
           const sibs = [...p.children].filter((c) => {
+            if (isChrome(c)) return false;
+            if (c.getAttribute?.("data-cd-home-hidden") === "1") return true;
             const r = c.getBoundingClientRect();
             return r.height > 120 && r.width > 360;
           });
@@ -549,17 +841,25 @@
         }
         cur = p;
       }
-      if (!list) return;
+      if (!list) {
+        this._renderHiddenDock([], cfg.hidden, cfg.labels);
+        return;
+      }
       const rows = [...list.children].filter((c) => {
+        if (isChrome(c)) return false;
+        if (c.getAttribute?.("data-cd-home-hidden") === "1") return true;
         const r = c.getBoundingClientRect();
         if (r.width <= 360 || r.height <= 60) return false;
         if (typeof getComputedStyle === "function" && getComputedStyle(c).position === "absolute") return false;
         return true;
       });
-      if (rows.length < 2) return;
+      if (rows.length < 2) {
+        this._renderHiddenDock([], cfg.hidden, cfg.labels);
+        return;
+      }
 
       list.setAttribute("data-cd-home-rows", "1");
-      const { order } = this._getHomeConfig();
+      const { order, hidden, labels } = cfg;
       const used = new Set();
       const entries = rows.map((row, idx) => {
         let key = this._sectionKey(row, idx);
@@ -567,15 +867,22 @@
         used.add(key);
         return { row, key };
       });
-      const sortedKeys = this._sortHomeKeys(entries.map((e) => e.key), order);
+      const visibleEntries = entries.filter((e) => !hidden.has(e.key));
+      const sortedKeys = this._sortHomeKeys(visibleEntries.map((e) => e.key), order);
       const rankOf = new Map(sortedKeys.map((k, i) => [k, i]));
 
       for (const { row, key } of entries) {
         row.setAttribute("data-cd-home-row", key);
+        if (hidden.has(key)) {
+          row.setAttribute("data-cd-home-hidden", "1");
+          continue;
+        }
+        row.removeAttribute("data-cd-home-hidden");
         const rank = rankOf.get(key) ?? 0;
         if (row.style.order !== String(rank)) row.style.order = String(rank);
         this._mountHomeControls(row, key, sortedKeys);
       }
+      this._renderHiddenDock(entries, hidden, labels);
       if (homeLayout) this._ensureHomeProximity();
       else this._clearHomeProximity();
     },
@@ -711,9 +1018,134 @@
           [data-cd-home-rows="1"] {
             display: flex !important;
             flex-direction: column !important;
+            overflow-anchor: none !important;
           }
           [data-cd-home-row] {
             position: relative !important;
+            overflow-anchor: none !important;
+          }
+          [data-cd-home-hidden="1"] {
+            display: none !important;
+          }
+          #cd-home-hidden-dock {
+            position: fixed;
+            left: 50%;
+            bottom: 94px;
+            transform: translateX(-50%);
+            z-index: 99970;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            font-family: inherit;
+          }
+          .cd-home-hidden-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            height: 30px;
+            padding: 0 12px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(20, 20, 24, 0.82);
+            backdrop-filter: blur(10px);
+            color: rgba(237, 237, 237, 0.85);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+            transition: background-color 150ms ease, color 150ms ease;
+          }
+          .cd-home-hidden-pill:hover { background: rgba(30, 30, 36, 0.94); color: #ffffff; }
+          .cd-home-hidden-tray {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            max-width: min(680px, calc(100vw - 48px));
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: rgba(18, 18, 22, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            backdrop-filter: blur(14px);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+            opacity: 0;
+            transform: translateY(8px) scale(0.96);
+            pointer-events: none;
+            transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+          }
+          #cd-home-hidden-dock:hover .cd-home-hidden-tray,
+          #cd-home-hidden-dock:focus-within .cd-home-hidden-tray {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+            pointer-events: auto;
+          }
+          .cd-home-hidden-card {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 11px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: #ededed;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: grab;
+            user-select: none;
+            transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+          }
+          .cd-home-hidden-card:hover {
+            background: rgba(162, 56, 255, 0.2);
+            border-color: rgba(162, 56, 255, 0.5);
+            transform: translateY(-1px);
+          }
+          .cd-home-hidden-grip { opacity: 0.6; letter-spacing: -1px; }
+          .cd-home-hidden-plus { color: #a238ff; font-weight: 700; }
+          #cd-home-dock-ghost {
+            position: fixed;
+            left: 0;
+            top: 0;
+            z-index: 100000;
+            pointer-events: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 15px;
+            border-radius: 12px;
+            background: rgba(24, 24, 30, 0.94);
+            border: 1px solid rgba(162, 56, 255, 0.65);
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 600;
+            box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(162, 56, 255, 0.25);
+            backdrop-filter: blur(14px);
+            will-change: transform;
+            transition: opacity 120ms ease;
+          }
+          #cd-home-dock-ghost.over-dock {
+            opacity: 0.55;
+            border-color: rgba(255, 255, 255, 0.22);
+          }
+          #cd-home-drop-slot {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 54px;
+            z-index: 99990;
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 14px;
+            border: 1.5px dashed rgba(162, 56, 255, 0.72);
+            background: rgba(162, 56, 255, 0.12);
+            color: rgba(255, 255, 255, 0.85);
+            font-size: 13px;
+            font-weight: 600;
+            opacity: 0;
+            will-change: transform, opacity;
+            transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
           }
           .cd-home-ctrl {
             position: absolute;
@@ -933,12 +1365,96 @@
       resetHomeRow.querySelector("#cd-home-reset").addEventListener("click", () => {
         CD.setSetting("visuals:homeCustomized", false);
         CD.setSetting("visuals:homeOrder", []);
-        CD.setSetting("visuals:homePinned", []);
+        CD.setSetting("visuals:homeHidden", []);
+        CD.setSetting("visuals:homeLabels", {});
         this._clearFlowMarks();
         this._applyStyles();
-        CD.toast("Порядок блоков на Главной сброшен");
+        CD.toast("Порядок и видимость блоков на Главной сброшены");
       });
       themeCard.appendChild(resetHomeRow);
+
+      const bgCard = document.createElement("div");
+      bgCard.className = "cd-card";
+      bgCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Фон плеера и текстов (Cover2Anim)</div>`;
+      CD.renderSettingsSchema(bgCard, [
+        {
+          key: "visuals:bgMode",
+          type: "select",
+          label: "Режим фона",
+          hint: "Выбери классическую размытую обложку, живую палитру «Шёлк» (WebGL) или плавающие кружочки в цветах обложки",
+          default: "cover",
+          options: [
+            { value: "cover", label: "Обложка (как сейчас)" },
+            { value: "silk", label: "Палитра «Шёлк» (Cover2Anim)" },
+            { value: "orbs", label: "Кружочки (плавающие орбы)" }
+          ],
+          onChange: () => {
+            this._lastCover = "";
+            this._syncCoverAnim?.();
+          }
+        },
+        {
+          key: "visuals:bgSpeed",
+          type: "range",
+          label: "Скорость анимации",
+          min: 0.2,
+          max: 2.5,
+          step: 0.1,
+          unit: "x",
+          default: 1.0
+        },
+        {
+          key: "visuals:bgFolds",
+          type: "range",
+          label: "Масштаб складок / размер кружочков",
+          min: 0.5,
+          max: 2.5,
+          step: 0.1,
+          unit: "x",
+          default: 1.2
+        },
+        {
+          key: "visuals:bgSaturation",
+          type: "range",
+          label: "Насыщенность палитры",
+          min: 0.5,
+          max: 1.8,
+          step: 0.05,
+          unit: "x",
+          default: 1.15
+        },
+        {
+          key: "visuals:bgBrightness",
+          type: "range",
+          label: "Яркость фона",
+          min: 0.5,
+          max: 1.5,
+          step: 0.05,
+          unit: "x",
+          default: 0.95
+        },
+        {
+          key: "visuals:bgShadowLift",
+          type: "range",
+          label: "Светлота теней",
+          hint: "Поднимает очень тёмные обложки, чтобы оставался рельеф",
+          min: 0.04,
+          max: 0.28,
+          step: 0.02,
+          default: 0.12
+        },
+        {
+          key: "visuals:bgFps",
+          type: "select",
+          label: "Ограничение FPS",
+          default: "60",
+          options: [
+            { value: "30", label: "30 FPS (экономия)" },
+            { value: "60", label: "60 FPS (плавно)" }
+          ]
+        }
+      ]);
+      el.appendChild(bgCard);
 
       const editor = document.createElement("div");
       editor.className = "cd-card";
@@ -1002,6 +1518,8 @@
       img.onload = () => {
         if (!this.active || !this._lastCover || !url.includes(this._lastCover)) return;
         try {
+          this._extractBgPalette?.(img);
+          if (this._CD?.getSetting("visuals:dynamicAccent", true) === false) return;
           const canvas = document.createElement("canvas");
           canvas.width = 16;
           canvas.height = 16;

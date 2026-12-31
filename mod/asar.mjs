@@ -480,6 +480,25 @@ e.app.on("web-contents-created",function(_ev,wc){
     var origWoh=wc.setWindowOpenHandler.bind(wc);
     wc.setWindowOpenHandler=function(handler){
       return origWoh(function(details){
+        if(details&&details.frameName==="cd-lyrics-pip"){
+          return {
+            action:"allow",
+            overrideBrowserWindowOptions:{
+              width:460,
+              height:148,
+              minWidth:300,
+              minHeight:104,
+              frame:false,
+              alwaysOnTop:true,
+              autoHideMenuBar:true,
+              maximizable:false,
+              minimizable:false,
+              resizable:true,
+              backgroundColor:"#121216",
+              title:"Deezer · Текст"
+            }
+          };
+        }
         if(details&&details.frameName==="cd-miniplayer"){
           return {
             action:"allow",

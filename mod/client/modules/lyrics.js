@@ -77,14 +77,37 @@
           { value: "exact", label: "Точный (/api/get)" },
           { value: "extended", label: "Расширенный (/api/get + /api/search)" }
         ]
+      },
+      {
+        key: "lyrics:karaoke",
+        type: "toggle",
+        label: "Пословное караоке (Spicy Lyrics)",
+        hint: "Анимация по слогам и словам (Apple Music / Spicy Lyrics). Если у трека нет пословной синхронизации — используется обычный текст",
+        default: true
+      },
+      {
+        key: "lyrics:fontSize",
+        type: "range",
+        label: "Размер шрифта текста",
+        min: 18,
+        max: 42,
+        step: 2,
+        unit: " px",
+        default: 28
       }
     ],
 
     _open: false,
+    _floatWin: null,
     _trackId: "",
     _rawLrc: "",
     _currentSong: null,
     _lines: [],
+    _isSyllable: false,
+    _sylRaf: 0,
+    _playing: false,
+    _basePos: 0,
+    _posStamp: 0,
     _activeIdx: -1,
     _timer: null,
     _btnObserver: null,
@@ -425,10 +448,20 @@
           mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
         }
         .cd-lyr-right::-webkit-scrollbar { display: none; }
+        #cd-lyr-canvas {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          z-index: 0;
+          pointer-events: none;
+          display: none;
+        }
+        #cd-lyr-canvas.active { display: block; }
         .cd-lyr-line {
           max-width: 660px;
           text-align: center;
-          font-size: clamp(22px, 2.4vw, 34px);
+          font-size: var(--cd-lyr-size, clamp(22px, 2.4vw, 34px));
           line-height: 1.34;
           font-weight: 700;
           color: #ffffff;
@@ -457,8 +490,55 @@
         .cd-lyr-line.active {
           opacity: 1;
           filter: blur(0px);
-          transform: scale(1.04);
-          text-shadow: 0 4px 24px rgba(255, 255, 255, 0.16);
+          transform: scale(1.045);
+          text-shadow: 0 4px 26px rgba(255, 255, 255, 0.22);
+        }
+        .cd-lyr-line.syllable {
+          text-shadow: none;
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          align-items: baseline;
+          row-gap: 4px;
+        }
+        .cd-lyr-line.syllable.duet {
+          opacity: 0.24;
+          font-style: italic;
+        }
+        .cd-lyr-line.syllable.active {
+          transform: scale(1.035);
+          opacity: 1;
+          filter: none;
+        }
+        .cd-lyr-word {
+          display: inline-flex;
+          align-items: baseline;
+          white-space: nowrap;
+        }
+        .cd-lyr-word.sp {
+          margin-right: 0.28em;
+        }
+        .cd-lyr-syl {
+          display: inline-block;
+          background: linear-gradient(
+            90deg,
+            #ffffff 0%,
+            #ffffff calc(var(--p, 0%) - 16%),
+            rgba(255, 255, 255, 0.32) var(--p, 0%),
+            rgba(255, 255, 255, 0.32) 100%
+          );
+          -webkit-background-clip: text;
+          background-clip: text;
+          -webkit-text-fill-color: transparent;
+          transform: translate3d(0, var(--y, 0px), 0) scale(var(--s, 1));
+          filter: drop-shadow(0 0 var(--g, 0px) rgba(255, 255, 255, var(--ga, 0)));
+          will-change: transform;
+        }
+        .cd-lyr-line.syllable:not(.active) .cd-lyr-syl {
+          -webkit-text-fill-color: #ffffff;
+          background: none;
+          transform: none;
+          filter: none;
         }
         .cd-lyr-line.plain {
           opacity: 0.88;
@@ -490,11 +570,46 @@
           clear.textContent = "Очистить кэш текстов";
           clear.onclick = () => {
             localStorage.removeItem("cd:lyrics:v1");
-            for (const key of CD._cache.keys()) if (key.includes("lrclib.net")) CD._cache.delete(key);
+            localStorage.removeItem("cd:spicy-lyrics:v1");
+            for (const key of CD._cache.keys()) {
+              if (key.includes("lrclib.net") || key.includes("lyricsplus") || key.includes("spicylyrics")) {
+                CD._cache.delete(key);
+              }
+            }
             CD.toast("Кэш текстов очищен");
           };
           card.appendChild(clear);
           el.appendChild(card);
+
+          const apiCard = document.createElement("div");
+          apiCard.className = "cd-card";
+          apiCard.innerHTML = `
+            <div class="cd-card-title" style="margin-bottom:4px">Spicy Lyrics & Spotify (опционально)</div>
+            <div class="cd-muted" style="margin-bottom:10px">Пословная синхронизация работает автоматически без ключей. Свой ключ Spicy Lyrics или Spotify Client ID / Secret нужны только если вы хотите использовать собственный доступ к api.spicylyrics.org.</div>
+          `;
+          const fields = [
+            { key: "lyrics:spicyApiKey", label: "Spicy Lyrics API Key", type: "password", placeholder: "Необязательно" },
+            { key: "lyrics:spotifyClientId", label: "Spotify Client ID", type: "text", placeholder: "Необязательно" },
+            { key: "lyrics:spotifyClientSecret", label: "Spotify Client Secret", type: "password", placeholder: "Необязательно" }
+          ];
+          for (const f of fields) {
+            const row = document.createElement("div");
+            row.className = "cd-row";
+            row.innerHTML = `<div class="cd-row-text"><div class="cd-row-label">${f.label}</div></div>`;
+            const inp = document.createElement("input");
+            inp.type = f.type;
+            inp.className = "cd-input";
+            inp.style.maxWidth = "240px";
+            inp.placeholder = f.placeholder;
+            inp.value = String(CD.getSetting(f.key, "") || "");
+            inp.onchange = () => {
+              CD.setSetting(f.key, inp.value.trim());
+              CD.toast("Сохранено");
+            };
+            row.appendChild(inp);
+            apiCard.appendChild(row);
+          }
+          el.appendChild(apiCard);
         }
       });
 
@@ -502,12 +617,24 @@
       overlay.id = "cd-lyrics-overlay";
       overlay.innerHTML = `
         <div class="cd-lyr-bg" id="cd-lyr-bg"></div>
+        <canvas id="cd-lyr-canvas"></canvas>
         <div class="cd-lyr-actions">
+          <div class="cd-lyr-offset-group" title="Размер шрифта текста">
+            <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-font-minus" title="Уменьшить шрифт">A−</button>
+            <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-font-plus" title="Увеличить шрифт">A+</button>
+          </div>
           <div class="cd-lyr-offset-group" id="cd-lyr-offset-group" title="Сдвиг тайминга текста (клик по числу — сброс)">
             <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-off-minus" title="Текст раньше (−0.5с)">−</button>
             <span class="cd-lyr-offset-val" id="cd-lyr-off-val">0.0с</span>
             <button type="button" class="cd-lyr-offset-btn" id="cd-lyr-off-plus" title="Текст позже (+0.5с)">+</button>
           </div>
+          <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-float" title="Плавающее окно текста поверх всех окон" aria-label="Плавающий текст">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
+              <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+              <line x1="7" y1="12" x2="17" y2="12"></line>
+              <line x1="9" y1="15" x2="15" y2="15"></line>
+            </svg>
+          </button>
           <button type="button" class="cd-lyr-icon-btn" id="cd-lyr-native" title="Открыть текст Deezer (с пословной синхронизацией)" aria-label="Текст Deezer">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -541,6 +668,7 @@
           <div class="cd-lyr-info">
             <div class="cd-lyr-track" id="cd-lyr-track">—</div>
             <div class="cd-lyr-artist" id="cd-lyr-artist"></div>
+            <div class="cd-lyr-meta" id="cd-lyr-meta"></div>
           </div>
           <div class="cd-lyr-progress" id="cd-lyr-progress" title="Перемотать">
             <div class="cd-lyr-progress-track">
@@ -550,6 +678,21 @@
         </div>
         <div class="cd-lyr-right" id="cd-lyr-body"></div>
       `;
+      overlay.querySelector("#cd-lyr-font-minus").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._adjustFontSize(-2);
+      });
+      overlay.querySelector("#cd-lyr-font-plus").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._adjustFontSize(2);
+      });
+      overlay.querySelector("#cd-lyr-float").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._toggleFloatWin();
+      });
       overlay.querySelector("#cd-lyr-native").addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -612,6 +755,7 @@
       }, { passive: true });
       document.body.appendChild(overlay);
       this._overlay = overlay;
+      this._applyFontSize();
 
       this._injectPlayerButton();
       this._btnObserver = this._CD.on("dom:layout", () => this._injectPlayerButton());
@@ -631,6 +775,7 @@
     },
 
     teardown(CD) {
+      this._stopSyllableRaf();
       if (this._scrollRaf && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(this._scrollRaf);
         this._scrollRaf = null;
@@ -647,10 +792,12 @@
       document.body.classList.remove("cd-lyrics-lock");
       CD._lyricsOpen = false;
       CD.syncTheme?.();
+      this._closeFloatWin();
       this._overlay?.remove();
       this._open = false;
       this._trackId = "";
       this._lines = [];
+      this._isSyllable = false;
       this._rawLrc = "";
       this._currentSong = null;
       this._request = null;
@@ -792,6 +939,7 @@
     toggle(force) {
       this._open = typeof force === "boolean" ? force : !this._open;
       this._CD._lyricsOpen = this._open;
+      this._CD.modules.get("visuals")?._syncCoverAnim?.();
       document.documentElement.classList.toggle("cd-lyrics-lock", this._open);
       document.body.classList.toggle("cd-lyrics-lock", this._open);
       this._overlay?.classList.toggle("open", this._open);
@@ -800,6 +948,9 @@
       if (this._open) {
         this._syncNativeActionBtn();
         this._tick(true);
+        if (this._isSyllable) this._startSyllableRaf();
+      } else {
+        this._stopSyllableRaf();
       }
     },
 
@@ -885,20 +1036,18 @@
       if (song.album) params.set("album_name", song.album);
       if (song.duration) params.set("duration", String(Math.round(song.duration)));
 
-      const exact = await this._CD.net.json(`https://lrclib.net/api/get?${params.toString()}`, {
-        ttl: 24 * 60 * 60 * 1000
-      }).catch(() => null);
+      const options = { ttl: 24 * 60 * 60 * 1000, timeoutMs: 2500 };
+      const get = path => this._CD.net.json(`https://lrclib.net/api/${path}`, options).catch(() => null);
+      const q = `${LyricsMatcher.clean(song.artist)} ${LyricsMatcher.clean(song.title)}`.trim();
+      const exactRequest = get(`get?${params.toString()}`);
+      const search = mode === "extended" && q ? get(`search?q=${encodeURIComponent(q)}`) : null;
+      const exact = await exactRequest;
 
       if (exact?.syncedLyrics || (mode === "exact" && exact?.plainLyrics)) {
         return { ...exact, label: "LRCLIB (точный)" };
       }
-      if (mode !== "extended") return exact ? { ...exact, label: "LRCLIB (точный)" } : null;
-
-      const q = `${LyricsMatcher.clean(song.artist)} ${LyricsMatcher.clean(song.title)}`.trim();
-      if (!q) return exact ? { ...exact, label: "LRCLIB" } : null;
-      const list = await this._CD.net.json(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
-        ttl: 24 * 60 * 60 * 1000
-      }).catch(() => null);
+      if (!search) return exact?.plainLyrics ? { ...exact, label: "LRCLIB (точный)" } : null;
+      const list = await search;
       // Only replace an exact plain text with a synced copy of the same song.
       const candidates = exact?.plainLyrics && Array.isArray(list)
         ? list.filter(c => c?.syncedLyrics &&
@@ -907,27 +1056,30 @@
         : list;
       const best = LyricsMatcher.pickBest(candidates, song);
       if (best) return { ...best, label: "LRCLIB (расширенный)" };
-      return exact ? { ...exact, label: "LRCLIB" } : null;
+      return exact?.plainLyrics ? { ...exact, label: "LRCLIB" } : null;
     },
 
     _tryDeezerDomLyrics() {
-      const nodes = [...document.querySelectorAll('[data-testid="lyrics_line"], [class*="lyrics"] p')];
+      const nodes = [...document.querySelectorAll('[data-testid="lyrics_line"]')];
       const text = nodes.map((n) => n.textContent.trim()).filter(Boolean).join("\n");
-      return text.length > 30 ? { plainLyrics: text, label: "Deezer" } : null;
+      return text ? { plainLyrics: text, label: "Deezer" } : null;
     },
 
     async _loadTrack(song) {
       const request = this._request = Symbol();
+      this._stopSyllableRaf();
       this._trackId = song.id;
       this._currentSong = song;
       this._rawLrc = "";
       this._lines = [];
+      this._isSyllable = false;
       this._activeIdx = -1;
 
       const bgEl = this._overlay.querySelector("#cd-lyr-bg");
       const coverEl = this._overlay.querySelector("#cd-lyr-cover");
       const titleEl = this._overlay.querySelector("#cd-lyr-track");
       const artistEl = this._overlay.querySelector("#cd-lyr-artist");
+      const metaEl = this._overlay.querySelector("#cd-lyr-meta");
       const bodyEl = this._overlay.querySelector("#cd-lyr-body");
 
       const coverUrl = this._CD.dz.coverUrl(song.cover, 500);
@@ -936,48 +1088,226 @@
       if (bgEl) bgEl.style.backgroundImage = coverUrl ? `url("${coverUrl}")` : "none";
       titleEl.textContent = song.title || "Без названия";
       artistEl.textContent = song.artist || "";
+      if (metaEl) metaEl.textContent = "";
       bodyEl.innerHTML = `<div class="cd-muted">Поиск текста...</div>`;
 
+      const wantSyllable = this._CD.getSetting("lyrics:karaoke", true) !== false;
       const pref = this._CD.getSetting("lyrics:source", "lrclib-first");
       const mode = this._CD.getSetting("lyrics:searchMode", "extended");
 
-      let data = null;
-      if (pref === "deezer-first") {
-        data = this._tryDeezerDomLyrics() || (await this._fetchLrclib(song, mode));
-      } else if (pref === "lrclib-only") {
-        data = await this._fetchLrclib(song, mode);
-      } else {
-        data = (await this._fetchLrclib(song, mode)) || this._tryDeezerDomLyrics();
+      const applySyllable = (spicy) => {
+        if (this._request !== request || this._trackId !== song.id) return;
+        this._isSyllable = true;
+        this._activeIdx = -1;
+        this._lines = spicy.lines;
+        this._rawLrc = spicy.lines.map((l) => {
+          const m = Math.floor(l.time / 60);
+          const s = (l.time % 60).toFixed(2).padStart(5, "0");
+          return `[${String(m).padStart(2, "0")}:${s}] ${l.text}`;
+        }).join("\n");
+        if (metaEl) metaEl.textContent = `${spicy.source} · пословная синхронизация`;
+        this._updateOffsetUi();
+        this._renderSyllableLines(bodyEl, spicy.lines);
+        if (this._open) {
+          this._animateSyllables(this._getSmoothPosition() + this._getOffset() + 0.08);
+          this._startSyllableRaf();
+        }
+      };
+
+      const applyStandard = (data) => {
+        if (this._request !== request || this._trackId !== song.id || this._isSyllable) return;
+        if (data?.syncedLyrics) {
+          this._rawLrc = data.syncedLyrics;
+          this._lines = this._parseLrc(data.syncedLyrics);
+          this._activeIdx = -1;
+          if (metaEl) metaEl.textContent = data.label || "LRCLIB";
+          this._updateOffsetUi();
+          bodyEl.innerHTML = "";
+          this._lines.forEach((line, idx) => {
+            const div = document.createElement("div");
+            div.className = "cd-lyr-line";
+            div.dataset.idx = String(idx);
+            div.textContent = line.text;
+            div.addEventListener("click", () => this._CD.dz.seek(Math.max(0, line.time - this._getOffset())));
+            bodyEl.appendChild(div);
+          });
+          this._tick(false);
+        } else if (data?.plainLyrics) {
+          this._rawLrc = data.plainLyrics;
+          if (metaEl) metaEl.textContent = data.label || "";
+          this._updateOffsetUi();
+          bodyEl.innerHTML = "";
+          for (const row of data.plainLyrics.split(/\r?\n/)) {
+            const div = document.createElement("div");
+            div.className = "cd-lyr-line plain";
+            div.textContent = row || "\u00A0";
+            bodyEl.appendChild(div);
+          }
+        }
+      };
+
+      // Fetch Spicy Lyrics and standard LRCLIB/Deezer in parallel so standard lyrics appear immediately
+      const fetchStandard = async () => {
+        if (pref === "deezer-first") {
+          return this._tryDeezerDomLyrics() || (await this._fetchLrclib(song, mode));
+        }
+        if (pref === "lrclib-only") {
+          return this._fetchLrclib(song, mode);
+        }
+        return (await this._fetchLrclib(song, mode)) || this._tryDeezerDomLyrics();
+      };
+
+      const spicyPromise = (wantSyllable && window.CleanDeezerSpicyLyrics)
+        ? window.CleanDeezerSpicyLyrics.fetch(this._CD, song).catch(() => null)
+        : Promise.resolve(null);
+      const stdPromise = fetchStandard().catch(() => null);
+
+      let showedStandard = false;
+      stdPromise.then((data) => {
+        if (this._request !== request || this._trackId !== song.id || this._isSyllable) return;
+        if (data?.syncedLyrics || data?.plainLyrics) {
+          showedStandard = true;
+          applyStandard(data);
+        }
+      });
+
+      // Bound the wait for karaoke even when the provider tries several endpoints.
+      let timer;
+      const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), 3000); });
+      const spicy = await Promise.race([spicyPromise, deadline]);
+      clearTimeout(timer);
+      if (this._request !== request || this._trackId !== song.id) return;
+      if (spicy?.mode === "syllable" && Array.isArray(spicy.lines) && spicy.lines.length) {
+        applySyllable(spicy);
+        return;
       }
 
+      const std = await stdPromise;
       if (this._request !== request || this._trackId !== song.id) return;
-
-      if (data?.syncedLyrics) {
-        this._rawLrc = data.syncedLyrics;
-        this._lines = this._parseLrc(data.syncedLyrics);
-        this._updateOffsetUi();
-        bodyEl.innerHTML = "";
-        this._lines.forEach((line, idx) => {
-          const div = document.createElement("div");
-          div.className = "cd-lyr-line";
-          div.dataset.idx = String(idx);
-          div.textContent = line.text;
-          div.addEventListener("click", () => this._CD.dz.seek(Math.max(0, line.time - this._getOffset())));
-          bodyEl.appendChild(div);
-        });
-      } else if (data?.plainLyrics) {
-        this._rawLrc = data.plainLyrics;
-        this._updateOffsetUi();
-        bodyEl.innerHTML = "";
-        for (const row of data.plainLyrics.split(/\r?\n/)) {
-          const div = document.createElement("div");
-          div.className = "cd-lyr-line plain";
-          div.textContent = row || "\u00A0";
-          bodyEl.appendChild(div);
+      if (!showedStandard) {
+        if (std?.syncedLyrics || std?.plainLyrics) {
+          applyStandard(std);
+        } else {
+          this._updateOffsetUi();
+          bodyEl.innerHTML = `<div class="cd-muted">Текст не найден</div>`;
         }
-      } else {
-        this._updateOffsetUi();
-        bodyEl.innerHTML = `<div class="cd-muted">Текст для этого трека не найден.</div>`;
+      }
+    },
+
+    _renderSyllableLines(bodyEl, lines) {
+      bodyEl.innerHTML = "";
+      lines.forEach((line, idx) => {
+        const div = document.createElement("div");
+        div.className = "cd-lyr-line syllable" + (line.opposite ? " duet" : "");
+        div.dataset.idx = String(idx);
+        const sylEls = [];
+        for (const word of line.words || []) {
+          const wSpan = document.createElement("span");
+          wSpan.className = "cd-lyr-word" + (word.spaceAfter ? " sp" : "");
+          for (const syl of word.syllables || []) {
+            const sSpan = document.createElement("span");
+            sSpan.className = "cd-lyr-syl";
+            sSpan.textContent = syl.text;
+            wSpan.appendChild(sSpan);
+            sylEls.push({ el: sSpan, start: syl.start, end: syl.end });
+          }
+          div.appendChild(wSpan);
+        }
+        line._sylEls = sylEls;
+        line._el = div;
+        div.addEventListener("click", () => this._CD.dz.seek(Math.max(0, line.time - this._getOffset())));
+        bodyEl.appendChild(div);
+      });
+    },
+
+    _getSmoothPosition() {
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (!this._playing) return this._basePos;
+      const dt = Math.max(0, Math.min(0.6, (now - this._posStamp) / 1000));
+      return this._basePos + dt;
+    },
+
+    _startSyllableRaf() {
+      if (this._sylRaf || typeof requestAnimationFrame !== "function") return;
+      const step = () => {
+        if (!this._open || !this._isSyllable) {
+          this._sylRaf = 0;
+          return;
+        }
+        const effPos = this._getSmoothPosition() + this._getOffset() + 0.08;
+        this._animateSyllables(effPos);
+        this._sylRaf = requestAnimationFrame(step);
+      };
+      this._sylRaf = requestAnimationFrame(step);
+    },
+
+    _stopSyllableRaf() {
+      if (this._sylRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this._sylRaf);
+      }
+      this._sylRaf = 0;
+    },
+
+    _animateSyllables(effPos) {
+      if (!this._isSyllable || !this._lines.length) return;
+      let idx = -1;
+      for (let i = 0; i < this._lines.length; i++) {
+        if (effPos >= this._lines[i].time) idx = i;
+        else break;
+      }
+      if (idx !== this._activeIdx) {
+        const prevIdx = this._activeIdx;
+        this._activeIdx = idx;
+        for (let i = 0; i < this._lines.length; i++) {
+          const el = this._lines[i]._el;
+          if (!el) continue;
+          el.classList.toggle("active", i === idx);
+          el.classList.toggle("near", idx >= 0 && Math.abs(i - idx) === 1);
+        }
+        if (prevIdx >= 0 && this._lines[prevIdx]?._sylEls) {
+          for (const s of this._lines[prevIdx]._sylEls) {
+            s.el.style.removeProperty("--p");
+            s.el.style.removeProperty("--y");
+            s.el.style.removeProperty("--s");
+            s.el.style.removeProperty("--g");
+            s.el.style.removeProperty("--ga");
+          }
+        }
+        if (idx >= 0 && this._lines[idx]?._el) {
+          this._smoothScrollToLine(this._lines[idx]._el);
+        }
+      }
+      if (idx < 0) return;
+      const line = this._lines[idx];
+      for (const s of line._sylEls || []) {
+        const dur = Math.max(0.06, s.end - s.start);
+        if (effPos <= s.start) {
+          s.el.style.setProperty("--p", "0%");
+          s.el.style.setProperty("--y", "0px");
+          s.el.style.setProperty("--s", "1");
+          s.el.style.setProperty("--g", "0px");
+          s.el.style.setProperty("--ga", "0");
+        } else if (effPos >= s.end) {
+          s.el.style.setProperty("--p", "116%");
+          s.el.style.setProperty("--y", "-0.6px");
+          s.el.style.setProperty("--s", "1");
+          s.el.style.setProperty("--g", "4px");
+          s.el.style.setProperty("--ga", "0.14");
+        } else {
+          const p = (effPos - s.start) / dur;
+          // Bell-curve lift & bloom peaking while syllable is actively sung (Spicy Lyrics style)
+          const arc = Math.sin(p * Math.PI);
+          const emph = Math.min(1.6, 0.75 + dur * 0.9);
+          const lift = (-2.6 * arc * Math.min(1.25, emph)).toFixed(2);
+          const scale = (1 + 0.032 * arc * Math.min(1.2, emph)).toFixed(4);
+          const glowR = (10 * arc * emph).toFixed(1);
+          const glowA = (0.42 * arc * Math.min(1.3, emph)).toFixed(3);
+          s.el.style.setProperty("--p", `${(p * 116).toFixed(1)}%`);
+          s.el.style.setProperty("--y", `${lift}px`);
+          s.el.style.setProperty("--s", scale);
+          s.el.style.setProperty("--g", `${glowR}px`);
+          s.el.style.setProperty("--ga", glowA);
+        }
       }
     },
 
@@ -987,16 +1317,121 @@
       return this._lines.findLast(line => line.time <= time)?.text || "";
     },
 
+    _applyFontSize() {
+      const size = Math.max(18, Math.min(42, Number(this._CD?.getSetting("lyrics:fontSize", 28)) || 28));
+      this._overlay?.style?.setProperty?.("--cd-lyr-size", `${size}px`);
+    },
+
+    _adjustFontSize(delta) {
+      const cur = Number(this._CD.getSetting("lyrics:fontSize", 28)) || 28;
+      const next = Math.max(18, Math.min(42, cur + delta));
+      this._CD.setSetting("lyrics:fontSize", next);
+      this._applyFontSize();
+      this._CD.toast(`Размер шрифта: ${next} px`);
+    },
+
+    _closeFloatWin() {
+      try { this._floatWin?.close(); } catch {}
+      this._floatWin = null;
+    },
+
+    _toggleFloatWin() {
+      if (this._floatWin && !this._floatWin.closed) {
+        this._closeFloatWin();
+        return;
+      }
+      try {
+        const win = window.open("about:blank", "cd-lyrics-pip", "width=460,height=148,resizable=yes");
+        if (!win) return this._CD.toast("Не удалось открыть плавающее окно текста");
+        this._floatWin = win;
+        if (!win.document.head || !win.document.body) {
+          win.document.open();
+          win.document.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+          win.document.close();
+        }
+        win.document.title = "Deezer · Текст";
+        const style = win.document.createElement("style");
+        style.textContent = `
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          html, body {
+            width: 100%; height: 100%; overflow: hidden;
+            background: rgba(16, 16, 22, 0.96); color: #f4f4f6;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            user-select: none; display: flex; flex-direction: column;
+            border: 1px solid rgba(255,255,255,0.1);
+          }
+          .bar {
+            height: 28px; flex-shrink: 0; display: flex; align-items: center;
+            justify-content: space-between; padding: 0 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.07);
+            -webkit-app-region: drag; font-size: 11px; color: rgba(255,255,255,0.55);
+          }
+          .bar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 82%; }
+          .bar-close {
+            -webkit-app-region: no-drag; background: transparent; border: none;
+            color: rgba(255,255,255,0.7); width: 24px; height: 24px; border-radius: 6px;
+            cursor: pointer; font-size: 14px; line-height: 1;
+          }
+          .bar-close:hover { background: #e81123; color: #fff; }
+          .body {
+            flex: 1; display: flex; flex-direction: column; align-items: center;
+            justify-content: center; text-align: center; padding: 10px 18px; gap: 6px; cursor: pointer;
+          }
+          .cur { font-size: 19px; font-weight: 700; line-height: 1.25; color: #fff; text-shadow: 0 2px 16px rgba(162,56,255,0.45); }
+          .nxt { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.45); }
+        `;
+        win.document.head.appendChild(style);
+        win.document.body.innerHTML = `
+          <div class="bar"><span class="bar-title" id="fl-track">Deezer · Текст</span><button type="button" class="bar-close" id="fl-close">×</button></div>
+          <div class="body" id="fl-body" title="Клик — пауза / играть"><div class="cur" id="fl-cur">…</div><div class="nxt" id="fl-nxt"></div></div>
+        `;
+        win.document.getElementById("fl-close").addEventListener("click", () => this._closeFloatWin());
+        win.document.getElementById("fl-body").addEventListener("click", () => this._CD.dz.togglePlay());
+        const onClose = () => { this._floatWin = null; };
+        win.addEventListener("pagehide", onClose);
+        win.addEventListener("beforeunload", onClose);
+        this._tick(true);
+      } catch {
+        this._CD.toast("Не удалось открыть плавающее окно текста");
+      }
+    },
+
+    _syncFloatWin(song, idx) {
+      const win = this._floatWin;
+      if (!win || win.closed) return;
+      const doc = win.document;
+      const tr = doc.getElementById("fl-track");
+      const cur = doc.getElementById("fl-cur");
+      const nxt = doc.getElementById("fl-nxt");
+      if (tr && song) tr.textContent = `${song.artist ? song.artist + " — " : ""}${song.title || ""}`;
+      if (cur) cur.textContent = idx >= 0 && this._lines[idx] ? this._lines[idx].text : (this._lines.length ? "♪" : "Нет синхронного текста");
+      if (nxt) nxt.textContent = idx >= 0 && this._lines[idx + 1] ? this._lines[idx + 1].text : "";
+    },
+
     _tick(force = false, state) {
       const pipOpen = this._CD.modules.get("miniplayer")?.isOpen?.();
-      if (!this._open && !pipOpen) return;
+      const floatOpen = Boolean(this._floatWin && !this._floatWin.closed);
+      if (!this._open && !pipOpen && !floatOpen) return;
       const st = state === undefined ? this._CD.dz.state() : state;
       if (!st?.song?.id) return;
       if (st.song.id !== this._trackId || (force && !this._lines.length && !this._rawLrc)) {
         this._loadTrack(st.song);
         return;
       }
+      this._basePos = Number(st.position) || 0;
+      this._posStamp = typeof performance !== "undefined" ? performance.now() : Date.now();
+      this._playing = Boolean(st.playing);
+
+      const lead = this._isSyllable ? 0.08 : 0.25;
+      const effPos = this._basePos + this._getOffset() + lead;
+      let idx = -1;
+      for (let i = 0; i < this._lines.length; i++) {
+        if (effPos >= this._lines[i].time) idx = i;
+        else break;
+      }
+      if (floatOpen) this._syncFloatWin(st.song, idx);
       if (!this._open) return;
+      this._applyFontSize();
       this._syncNativeActionBtn();
 
       // Update progress bar and play/pause icon
@@ -1013,15 +1448,14 @@
       }
 
       if (!this._lines.length) return;
-      const effPos = st.position + this._getOffset() + 0.25;
-      let idx = -1;
-      for (let i = 0; i < this._lines.length; i++) {
-        if (effPos >= this._lines[i].time) idx = i;
-        else break;
+      if (this._isSyllable) {
+        this._animateSyllables(effPos);
+        if (!this._sylRaf) this._startSyllableRaf();
+        return;
       }
+      const nodes = this._overlay.querySelectorAll(".cd-lyr-line");
       if (idx !== this._activeIdx) {
         this._activeIdx = idx;
-        const nodes = this._overlay.querySelectorAll(".cd-lyr-line");
         nodes.forEach((n, i) => {
           n.classList.toggle("active", i === idx);
           n.classList.toggle("near", idx >= 0 && Math.abs(i - idx) === 1);

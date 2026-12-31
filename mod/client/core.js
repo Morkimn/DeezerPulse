@@ -1,6 +1,11 @@
   const ALLOWED_HOSTS = new Set([
     "api.deezer.com",
     "lrclib.net",
+    "lyricsplus.binimum.org",
+    "lyrics.paxsenix.org",
+    "api.spicylyrics.org",
+    "accounts.spotify.com",
+    "api.spotify.com",
     "api.listenbrainz.org",
     "labs.api.listenbrainz.org",
     "127.0.0.1",
@@ -307,7 +312,7 @@
 
     /* ---------- Strict-host cached JSON fetch ---------- */
     net: {
-      async json(url, { ttl = 10 * 60 * 1000, fresh = false } = {}) {
+      async json(url, { ttl = 10 * 60 * 1000, fresh = false, timeoutMs = 9000 } = {}) {
         const parsed = new URL(url);
         if (!ALLOWED_HOSTS.has(parsed.hostname)) {
           throw new Error("Заблокированный хост: " + parsed.hostname);
@@ -318,7 +323,7 @@
           if (hit && now - hit.at < hit.ttl) return hit.data;
         }
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 9000);
+        const timer = setTimeout(() => ctrl.abort(), Math.max(500, Number(timeoutMs) || 9000));
         try {
           const res = await fetch(url, {
             credentials: "omit",
@@ -723,9 +728,16 @@
             (text.includes("log out") && (text.includes("account") || text.includes("settings")));
           if (!looksLikeProfile) continue;
 
+          const closeAndOpen = (tab) => {
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+            document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+            setTimeout(() => this.openPanel(tab), 0);
+          };
+
           const item = document.createElement("button");
           item.type = "button";
           item.className = "cd-profile-entry";
+          item.dataset.cdProfileAction = "settings";
           item.innerHTML = `
             <span class="cd-profile-entry-left">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
@@ -743,12 +755,31 @@
           item.addEventListener("click", (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            // Close Deezer's React profile popover cleanly via Escape + mousedown before opening our modal
-            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-            document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-            setTimeout(() => this.openPanel(this._activeTab), 0);
+            closeAndOpen(this._activeTab);
           });
+
+          const statsItem = document.createElement("button");
+          statsItem.type = "button";
+          statsItem.className = "cd-profile-entry";
+          statsItem.dataset.cdProfileAction = "stats";
+          statsItem.innerHTML = `
+            <span class="cd-profile-entry-left">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
+                <line x1="18" y1="20" x2="18" y2="10"></line>
+                <line x1="12" y1="20" x2="12" y2="4"></line>
+                <line x1="6" y1="20" x2="6" y2="14"></line>
+              </svg>
+              <span>Статистика</span>
+            </span>
+          `;
+          statsItem.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeAndOpen("stats");
+          });
+
           menu.prepend(item);
+          menu.prepend(statsItem);
         }
       };
 

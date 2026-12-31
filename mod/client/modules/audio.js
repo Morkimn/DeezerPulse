@@ -95,6 +95,10 @@
     _media: null,
     _sources: new Set(),
     _mainFade: 1,
+    _playFade: 1,
+    _playFadeRaf: 0,
+    _pausingFade: false,
+    _wasPlaying: null,
     _volumeLimit: 1,
 
     setup(CD) {
@@ -353,10 +357,28 @@
       });
 
       this._timer = CD.every(60, st => this._tick(st));
-      this._offPause = CD.on("player:pause-request", () => this._stopShadowDeck());
+      this._offPause = CD.on("player:pause-request", () => {
+        this._cancelPlayFade(1);
+        this._stopShadowDeck();
+      });
       this._onPauseClick = event => {
-        if (this._shadow?.fading && event.target.closest?.('[data-testid="play_button_pause"]')) {
+        const pauseBtn = event.target?.closest?.('[data-testid="play_button_pause"]');
+        if (!pauseBtn) return;
+        if (this._shadow?.fading) {
           this._stopShadowDeck();
+          return;
+        }
+        if (this._CD.getSetting("audio:playPauseFade", false) === true &&
+            !this._pausingFade && !this._pendingFadeIn && !this._fadeIn &&
+            typeof requestAnimationFrame === "function" && this._media?.has(this._findActiveAudio())) {
+          event.preventDefault();
+          event.stopPropagation();
+          this._pausingFade = true;
+          this._rampPlayFade(this._playFade, 0, 180, () => {
+            this._pausingFade = false;
+            CD.dz.pause();
+            this._setPlayFade(1);
+          });
         }
       };
       document.addEventListener?.("click", this._onPauseClick, true);
@@ -366,6 +388,9 @@
       this._timer?.();
       this._offPause?.();
       document.removeEventListener?.("click", this._onPauseClick, true);
+      this._cancelPlayFade(1);
+      this._pausingFade = false;
+      this._wasPlaying = null;
       this._stopShadowDeck();
       this._restorePlayback?.();
       this._statusEl = null;
@@ -393,9 +418,54 @@
       CD.tabs.delete("equalizer");
     },
 
+    _setPlayFade(val) {
+      const clamped = Math.max(0, Math.min(1, Number(val)));
+      if (this._playFade === clamped) return;
+      this._playFade = clamped;
+      for (const el of this._media?.keys() || []) el.volume = el.volume;
+    },
+
+    _cancelPlayFade(resetTo = 1) {
+      if (this._playFadeRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this._playFadeRaf);
+      }
+      this._playFadeRaf = 0;
+      this._pausingFade = false;
+      this._setPlayFade(resetTo);
+    },
+
+    _rampPlayFade(from, to, durationMs, onDone) {
+      if (this._playFadeRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this._playFadeRaf);
+        this._playFadeRaf = 0;
+      }
+      if (typeof requestAnimationFrame !== "function" || durationMs <= 0) {
+        this._setPlayFade(to);
+        onDone?.();
+        return;
+      }
+      this._setPlayFade(from);
+      const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const step = (now) => {
+        const elapsed = (typeof performance !== "undefined" ? now : Date.now()) - t0;
+        const p = Math.max(0, Math.min(1, elapsed / durationMs));
+        const eased = to > from ? 1 - Math.pow(1 - p, 2) : Math.pow(1 - p, 2);
+        const val = to > from ? from + (to - from) * eased : to + (from - to) * eased;
+        this._setPlayFade(val);
+        if (p < 1 && this.active) {
+          this._playFadeRaf = requestAnimationFrame(step);
+        } else {
+          this._playFadeRaf = 0;
+          this._setPlayFade(to);
+          onDone?.();
+        }
+      };
+      this._playFadeRaf = requestAnimationFrame(step);
+    },
+
     _installLogVolume() {
       if (typeof HTMLMediaElement === "undefined" || (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true) &&
-          !this._CD.getSetting("audio:crossfadeSec", 0))) return;
+          !this._CD.getSetting("audio:crossfadeSec", 0) && this._CD.getSetting("audio:playPauseFade", false) !== true)) return;
       const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
       if (!desc?.get || !desc?.set) return;
       this._media ??= new Map();
@@ -410,7 +480,7 @@
           const n = Number(value);
           if (!(n >= 0 && n <= 1)) return desc.set.call(el, value);
           linear = n;
-          desc.set.call(el, mod._computeDeckVolume(n) * mod._mainFade);
+          desc.set.call(el, mod._computeDeckVolume(n) * mod._mainFade * mod._playFade);
         };
         Object.defineProperty(el, "volume", { configurable: true, get: () => linear, set });
         this._media.set(el, () => {
@@ -428,7 +498,7 @@
       const percent = Number(this._CD.getSetting("audio:limitPercent", this._volumeLimit * 100));
       this._volumeLimit = Math.min(100, Math.max(1, percent || 10)) / 100;
       if (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true) &&
-          !this._CD.getSetting("audio:crossfadeSec", 0)) return this._uninstallLogVolume();
+          !this._CD.getSetting("audio:crossfadeSec", 0) && this._CD.getSetting("audio:playPauseFade", false) !== true) return this._uninstallLogVolume();
       this._installLogVolume();
       for (const el of this._media?.keys() || []) el.volume = el.volume;
     },
@@ -624,6 +694,16 @@
         }
       }
       this._applyFade(normMult, fadeMult, st.volume);
+
+      // Smooth fade-in on resume (never interferes with crossfade transitions)
+      if (this._wasPlaying === false && st.playing === true &&
+          CD.getSetting("audio:playPauseFade", false) === true &&
+          !this._shadow?.fading && !this._pendingFadeIn && !this._fadeIn) {
+        this._rampPlayFade(0.02, 1, 220);
+      } else if (st.playing && (this._shadow?.fading || this._pendingFadeIn || this._fadeIn) && this._playFade < 1) {
+        this._cancelPlayFade(1);
+      }
+      this._wasPlaying = Boolean(st.playing);
 
       // Apply 10-band equalizer when enabled
       this._syncEq();
