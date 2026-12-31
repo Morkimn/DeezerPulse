@@ -337,7 +337,7 @@
 
       this._ensureBadgeMounted();
       this._watchAudioPopover();
-      this._volumeLimit = 0.1;
+      this._volumeLimit = 1;
       this._reapplyLogVolume();
       this._watchPlayback();
       this._installCrossfadeCapture();
@@ -496,7 +496,7 @@
 
     _reapplyLogVolume() {
       const percent = Number(this._CD.getSetting("audio:limitPercent", this._volumeLimit * 100));
-      this._volumeLimit = Math.min(100, Math.max(1, percent || 10)) / 100;
+      this._volumeLimit = Math.min(100, Math.max(1, percent || 100)) / 100;
       if (this._volumeLimit === 1 && !this._CD.getSetting("audio:logVolume", true) &&
           !this._CD.getSetting("audio:crossfadeSec", 0) && this._CD.getSetting("audio:playPauseFade", false) !== true) return this._uninstallLogVolume();
       this._installLogVolume();

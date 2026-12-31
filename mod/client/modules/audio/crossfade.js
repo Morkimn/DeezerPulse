@@ -202,9 +202,9 @@
 
       _computeDeckVolume(linearLevel) {
         const clamped = Math.max(0, Math.min(1, Number(linearLevel) || 0));
-        const limited = clamped * this._volumeLimit;
         const exp = this._CD?.getSetting("audio:logVolumeExp", 2.5) || 2.5;
-        return this._CD?.getSetting("audio:logVolume", true) ? AudioMath.curveVolume(limited, exp) : limited;
+        const curved = this._CD?.getSetting("audio:logVolume", true) ? AudioMath.curveVolume(clamped, exp) : clamped;
+        return curved * this._volumeLimit;
       },
 
       _applyFade(norm, fade, current) {

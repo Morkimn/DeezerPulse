@@ -91,9 +91,9 @@
         volCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:4px">Громкость</div>`;
         CD.renderSettingsSchema(volCard, [
           {
-            key: "audio:limitPercent", type: "range", min: 1, max: 100, step: 1, unit: "%", default: 10,
+            key: "audio:limitPercent", type: "range", min: 1, max: 100, step: 1, unit: "%", default: 100,
             label: "Предел громкости",
-            hint: "При 10% весь ползунок охватывает прежние 0–10%. Увеличивай предел постепенно. Он общий для всех профилей.",
+            hint: "Максимальная громкость плеера (100% — без ограничения). Общий для всех профилей.",
             onChange: () => this._reapplyLogVolume()
           },
           {
