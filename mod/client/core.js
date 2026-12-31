@@ -62,7 +62,7 @@
   const DEFAULT_TAB_ICON = '<circle cx="12" cy="12" r="3"></circle><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"></path>';
 
   const CD = (window.CleanDeezer = {
-    version: window.__CLEAN_DEEZER_VERSION__ || "2.3.0",
+    version: window.__CLEAN_DEEZER_VERSION__ || "2.5.0",
     revision: window.__CLEAN_DEEZER_REVISION__ || "",
 
     volume: {
