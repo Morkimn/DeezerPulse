@@ -4,7 +4,7 @@
     description: "Расширенное управление локальным сервисом Discord RPC (статус, язык, альбом, версия, кнопки, таймер, переподключение).",
     defaultEnabled: true,
 
-    _port: 45721,
+    _port: window.__CD_BRIDGE__?.rpcPort || 45721,
     _status: null,
 
     async _fetchStatus() {
@@ -68,7 +68,9 @@
         el.innerHTML = `
           <div class="cd-card">
             <div class="cd-card-title" style="margin-bottom:6px">Сервис Discord RPC не запущен</div>
-            <div class="cd-muted">Запустите фоновый сервис прямо отсюда или командой <kbd class="cd-kbd">npm.cmd run rpc -- start</kbd></div>
+            <div class="cd-muted">При первом запуске укажите Application ID из Discord в папке проекта<br>
+              <kbd class="cd-kbd">npm.cmd run rpc -- setup --app-id &quot;ВАШ_APPLICATION_ID&quot;</kbd><br>
+              После настройки запускайте сервис здесь или командой <kbd class="cd-kbd">npm.cmd run rpc -- start</kbd></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
               ${bridgeOk ? '<button type="button" class="cd-btn" id="cd-rpc-start">Запустить сервис</button>' : ""}
               <button type="button" class="cd-btn secondary" id="cd-rpc-retry">Проверить снова</button>

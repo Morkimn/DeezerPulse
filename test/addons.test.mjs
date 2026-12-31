@@ -152,6 +152,22 @@ test("Deezer API metadata resolver picks best track and caches results", async (
   assert.deepEqual(resolver.getCached(media), first);
 });
 
+test("RPC metadata failures expire without flooding the provider", async () => {
+  let time = 0, calls = 0;
+  const resolver = createMetadataResolver({
+    now: () => time,
+    fetchImpl: async () => { calls++; throw Error("offline"); }
+  });
+  const song = { title: "Test", artist: "Test" };
+  await resolver.resolve(song);
+  await resolver.resolve(song);
+  assert.equal(calls, 1);
+  time += 15001;
+  assert.equal(resolver.getCached(song), undefined);
+  await resolver.resolve(song);
+  assert.equal(calls, 2);
+});
+
 test("IPC parses split frames, answers ping, publishes and clears activity", { timeout: 8000 }, async (t) => {
   const id = randomUUID();
   const pipe = process.platform === "win32" ? `\\\\.\\pipe\\bd-addon-test-${id}` : join(tmpdir(), `bd-${id}.sock`);

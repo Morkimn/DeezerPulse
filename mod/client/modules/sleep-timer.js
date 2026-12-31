@@ -63,6 +63,10 @@
       const st = state === undefined ? CD.dz.state() : state;
 
       const timer = this._state;
+      if (timer.mode === "track" && st?.playing === false && st.count === 0 && !st.song?.id) {
+        this._cancel(false);
+        return;
+      }
       if (timer.mode === "track" && !timer.attempts) {
         if (!st?.song?.id) return;
         const moved = Number.isInteger(timer.index) && Number.isInteger(st.index) &&

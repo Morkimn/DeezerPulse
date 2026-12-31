@@ -177,14 +177,16 @@ export function trackCacheKey(media) {
 export function createMetadataResolver({
   fetchImpl = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
-  maxCache = DEFAULT_MAX_CACHE
+  maxCache = DEFAULT_MAX_CACHE,
+  now = Date.now
 } = {}) {
   const cache = new Map();
   const inFlight = new Map();
 
   function setCache(key, value) {
     if (cache.has(key)) cache.delete(key);
-    cache.set(key, value);
+    // The media reader polls every 250 ms. Back off briefly on misses.
+    cache.set(key, { value, expires: value ? Infinity : now() + 15000 });
     if (cache.size > maxCache) {
       const oldest = cache.keys().next().value;
       cache.delete(oldest);
@@ -195,16 +197,18 @@ export function createMetadataResolver({
     getCached(media) {
       const key = trackCacheKey(media);
       if (!key || !cache.has(key)) return undefined;
-      const value = cache.get(key);
+      const entry = cache.get(key);
       cache.delete(key);
-      cache.set(key, value);
-      return value;
+      if (entry.expires <= now()) return undefined;
+      cache.set(key, entry);
+      return entry.value;
     },
 
     async resolve(media, { signal } = {}) {
       const key = trackCacheKey(media);
       if (!key) return null;
-      if (cache.has(key)) return this.getCached(media);
+      const cached = this.getCached(media);
+      if (cached !== undefined) return cached;
 
       if (inFlight.has(key)) {
         return inFlight.get(key);

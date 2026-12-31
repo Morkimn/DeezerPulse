@@ -22,6 +22,8 @@
         let score = 0;
         const t = this.clean(c.trackName);
         const a = this.clean(c.artistName);
+        if (wantTitle && (!t || !(t.includes(wantTitle) || wantTitle.includes(t)))) continue;
+        if (wantArtist && (!a || !(a.includes(wantArtist) || wantArtist.includes(a)))) continue;
         if (t && wantTitle) {
           if (t === wantTitle) score += 100;
           else if (t.includes(wantTitle) || wantTitle.includes(t)) score += 60;
@@ -1007,7 +1009,7 @@
 
     async _fetchLrclib(song, mode) {
       if (!this._CD.getSetting("lyrics:cache", true) || !song.id) return this._requestLyrics(song, mode);
-      const key = song.id + ":" + mode;
+      const key = song.id + ":" + mode + ":matched";
       const read = () => {
         try {
           const rows = JSON.parse(localStorage.getItem("cd:lyrics:v1") || "[]");
@@ -1157,7 +1159,7 @@
         return (await this._fetchLrclib(song, mode)) || this._tryDeezerDomLyrics();
       };
 
-      const spicyPromise = (wantSyllable && window.CleanDeezerSpicyLyrics)
+      const spicyPromise = (pref !== "lrclib-only" && wantSyllable && window.CleanDeezerSpicyLyrics)
         ? window.CleanDeezerSpicyLyrics.fetch(this._CD, song).catch(() => null)
         : Promise.resolve(null);
       const stdPromise = fetchStandard().catch(() => null);

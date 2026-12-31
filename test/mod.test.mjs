@@ -71,8 +71,13 @@ test("Bundle builder produces syntactically valid JS and registers all modules",
     assert.ok(res.modules >= 12);
 
     const code = await readFile(outPath, "utf8");
-    // Verify JS syntax without executing DOM boot
-    assert.doesNotThrow(() => new vm.Script(code));
+    // Load the actual bundle with DOMContentLoaded deferred, as during a slow startup.
+    const window = { __CD_BRIDGE__: { rpcPort: 48000 } };
+    new vm.Script(code).runInNewContext({ window, document: { addEventListener() {} } });
+    const modules = window.CleanDeezer.modules;
+    assert.equal(modules.get("discord-rpc")._port, 48000);
+    assert.equal(typeof modules.get("flow")._startVisualizer, "function");
+    assert.equal(typeof modules.get("flow")._openCustomize, "function");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -115,6 +120,8 @@ test("LyricsMatcher picks best synced LRCLIB candidate in extended mode", async 
     song
   );
   assert.equal(picked?.artistName, "Daft Punk");
+  assert.equal(M.pickBest([{ trackName: "Unrelated", artistName: "Other", duration: 337,
+    syncedLyrics: "dummy" }], song), null);
   assert.ok(picked?.syncedLyrics);
 });
 
@@ -279,6 +286,8 @@ test("ASAR hook snippet is syntactically valid and wires titlebar settings + min
   const hook = buildHookSnippet("C:\\DeezerPulse\\mod\\dist\\bundle.js", "C:\\DeezerPulse\\mod\\plugins");
   assert.doesNotThrow(() => new vm.Script(hook));
   assert.ok(hook.includes("/titlebar-action"));
+  assert.ok(hook.includes("rpcConfig.controlPort"));
+  assert.ok(hook.includes("rpcPort:rpcPort"));
   assert.ok(hook.includes("cd-tb-settings"));
   assert.ok(hook.includes("cd-tb-miniplayer"));
   assert.ok(hook.includes("cd-titlebar-actions"));

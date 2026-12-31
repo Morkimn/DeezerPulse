@@ -312,7 +312,7 @@
       const useCache = CD.getSetting("lyrics:cache", true) !== false;
       if (useCache) {
         const hit = readCache(song.id);
-        if (hit) return hit.data; // null means negatively cached for this track
+      if (hit?.data) return hit.data;
       }
 
       let result = null;
@@ -324,7 +324,7 @@
         result = await fetchFromLyricsPlus(CD, song);
       }
 
-      if (useCache) {
+    if (useCache && result) {
         writeCache(song.id, result);
       }
       return result;

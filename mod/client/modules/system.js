@@ -137,7 +137,8 @@
       const info = await this._checkUpdates();
       if (!run || run !== this._run || this._applying || !CD.getSetting("system:checkUpdatesOnBoot", true)) return;
       if (!info?.ok || !info.hasUpdate) return;
-      if (info.target && this._pendingUpdateTarget === info.target) return;
+      if (info.target && this._pendingUpdateTarget === info.target &&
+          (this._offUpdate || !CD.getSetting("system:autoUpdate", true))) return;
       const countText = info.behind > 0 ? ` (+${info.behind})` : "";
       if (CD.getSetting("system:autoUpdate", true) !== false) {
         CD.toast(`Найдено обновление DeezerPulse${countText} — установка...`, 4000);
@@ -619,8 +620,8 @@
           const text = await file.text();
           CD.importSettings(JSON.parse(text));
           CD.toast("Настройки импортированы. Перезагрузите окно (Ctrl+R) для полного применения.");
-        } catch {
-          CD.toast("Ошибка чтения JSON файла.");
+        } catch (error) {
+          CD.toast(error?.message || "Ошибка чтения JSON файла.");
         }
       });
       el.appendChild(backupCard);

@@ -2,12 +2,46 @@
   const RecoEngine = {
     HALF_LIFE_MS: 21 * 24 * 60 * 60 * 1000,
 
-    outcomeWeight(outcome) {
-      if (outcome === "complete") return 1.4;
-      if (outcome === "like") return 2.2;
-      if (outcome === "partial") return 0.45;
-      if (outcome === "skip") return -0.9;
-      return 0;
+    ACTIVITY_QUERIES: {
+      wakeup: ["morning coffee acoustic", "wake up feel good"],
+      commute: ["driving hits road trip", "indie pop commute"],
+      work: ["deep focus lofi beats", "work concentration"],
+      workout: ["workout motivation gym", "cardio high energy"],
+      sleep: ["sleep ambient piano", "calm night sleep"]
+    },
+
+    MOOD_QUERIES: {
+      energetic: ["energetic dance workout", "electronic energy"],
+      cheerful: ["happy feel good hits", "summer upbeat pop"],
+      calm: ["chill lounge acoustic", "calm relaxing"],
+      sad: ["sad acoustic melancholy", "emotional indie"]
+    },
+
+    outcomeWeight(outcome, source) {
+      let base = 0;
+      if (outcome === "complete") base = 1.4;
+      else if (outcome === "like") base = 2.2;
+      else if (outcome === "partial") base = 0.45;
+      else if (outcome === "skip") base = -0.9;
+      if (base && (source === "flow" || source === "flow_plus")) {
+        return base * 1.2;
+      }
+      return base;
+    },
+
+    matchesLanguage(track, language) {
+      if (!language) return true;
+      const text = `${track?.title || ""} ${track?.artist || ""}`;
+      const hasCyrillic = /[а-яё]/i.test(text);
+      if (language === "ru") return hasCyrillic;
+      if (language === "foreign") return !hasCyrillic;
+      if (language === "instrumental") {
+        if (track?.isInstrumental) return true;
+        return /\b(instrumental|lo-?fi|ambient|piano|beat|beats|ost|soundtrack|orchestral|synthwave)\b/i.test(
+          `${text} ${track?.album || ""} ${track?.reason || ""}`
+        );
+      }
+      return true;
     },
 
     buildProfile(records, now = Date.now()) {
@@ -18,7 +52,7 @@
         if (!r || !r.trackId) continue;
         const age = Math.max(0, now - (Number(r.at) || now));
         const decay = Math.pow(0.5, age / this.HALF_LIFE_MS);
-        const w = this.outcomeWeight(r.outcome) * decay;
+        const w = this.outcomeWeight(r.outcome, r.source) * decay;
 
         const tid = String(r.trackId);
         const t = tracks.get(tid) || {
@@ -75,16 +109,23 @@
       discovery = 0.35,
       limit = 30,
       artistLimit = Math.max(2, Math.ceil(limit / 10)),
+      filters = null,
+      excludeIds = null,
       now = Date.now(),
       rnd = Math.random
     } = {}) {
       const seen = new Map();
       const recentWindowMs = 6 * 60 * 60 * 1000;
+      const f = filters && typeof filters === "object" ? filters : {};
+      let effDiscovery = discovery;
+      if (f.character === "favorite") effDiscovery = Math.min(discovery, 0.12);
+      else if (f.character === "unfamiliar") effDiscovery = Math.max(discovery, 0.85);
 
       for (const c of candidates || []) {
         const id = String(c.id || "");
         const aid = String(c.artistId || "");
         if (!id || blockedTracks.has(id) || (aid && blockedArtists.has(aid))) continue;
+        if (excludeIds && excludeIds.has(id)) continue;
 
         const tHist = profile?.tracks?.get(id);
         const aHist = aid ? profile?.artists?.get(aid) : null;
@@ -97,18 +138,40 @@
         const isNovelTrack = !tHist;
 
         if (isNovelArtist) {
-          score += discovery * 1.4;
+          score += effDiscovery * 1.4;
         } else {
-          score += Math.tanh(aHist.score / 4) * (1.2 - discovery * 0.6);
+          score += Math.tanh(aHist.score / 4) * (1.2 - effDiscovery * 0.6);
         }
 
         if (isNovelTrack) {
-          score += discovery * 0.7;
+          score += effDiscovery * 0.7;
         } else if (tHist.skips > tHist.plays) {
           score -= 1.2;
         } else {
           const daysAgo = (now - tHist.lastAt) / (24 * 60 * 60 * 1000);
-          score += Math.min(0.8, daysAgo / 14) * (1 - discovery * 0.5);
+          score += Math.min(0.8, daysAgo / 14) * (1 - effDiscovery * 0.5);
+        }
+
+        // Character filter scoring
+        if (f.character === "favorite") {
+          if (tHist && tHist.score > 0) score += 1.4;
+          if (aHist && aHist.score > 0) score += 0.9;
+        } else if (f.character === "unfamiliar") {
+          if (isNovelTrack) score += 1.1;
+          else score -= 1.2;
+        } else if (f.character === "popular") {
+          const rank = Number(c.rank) || 0;
+          if (rank > 0) score += Math.min(1.6, Math.log10(Math.max(1000, rank)) * 0.28);
+        }
+
+        // Mood & activity tag boost
+        if (f.mood && c.moodTag === f.mood) score += 1.15;
+        if (f.activity && c.activityTag === f.activity) score += 1.15;
+
+        // Language preference
+        if (f.language) {
+          if (this.matchesLanguage(c, f.language)) score += 1.35;
+          else score -= 1.65;
         }
 
         // Small jitter so regenerating a mix feels fresh
@@ -189,6 +252,7 @@
           reject(err);
         }
       });
+      this._dbPromise.catch(() => { this._dbPromise = null; });
       return this._dbPromise;
     },
 
@@ -209,7 +273,7 @@
         const req = tx.objectStore("history").getAll();
         req.onsuccess = () => {
           const rows = req.result || [];
-          resolve(rows.length > maxItems ? rows.slice(-maxItems) : rows);
+          resolve(rows.length > maxItems ? rows.sort((a, b) => a.at - b.at).slice(-maxItems) : rows);
         };
         req.onerror = () => reject(req.error);
       });
@@ -237,11 +301,21 @@
     _activeTrack: null,
     _lastMix: null,
     _busy: false,
+    _flowPlusActive: false,
+    _flowPlusIds: null,
+    _lastRefillAt: 0,
+    _lastKind: "foryou",
+    _onLikeClick: null,
+    _cloudSyncAt: 0,
+    _cloudSyncBusy: false,
+    _cloudSyncTimer: null,
+    _cloudLovedTotal: 0,
 
     setup(CD) {
       this._CD = CD;
+      this._flowPlusIds = new Set();
       CD.registerTab("mixes", {
-        title: "Персональные миксы",
+        title: "Flow+",
         group: "Рекомендации",
         order: 10,
         render: (el) => this._render(el)
@@ -251,25 +325,234 @@
       this._pollTimer = CD.every(1000, st => this._trackTick(st));
       this._onHide = () => this._flushActive("stop");
       window.addEventListener("pagehide", this._onHide);
+
+      // Passive learning: capture native Deezer favorite/like clicks
+      this._onLikeClick = (e) => {
+        const btn = e.target?.closest?.(
+          '[data-testid*="add_to_favorite" i], [data-testid*="favorite" i], button[aria-label*="любим" i], button[aria-label*="favorite" i]'
+        );
+        if (!btn || !btn.closest('#page_player, [data-testid="player_bar"]')) return;
+        const pressed = btn.getAttribute("aria-pressed");
+        if (pressed === "true" || btn.getAttribute("data-testid")?.endsWith("_on") ||
+            /remove from favou?rite|удалить из|убрать из/i.test(btn.getAttribute("aria-label") || "")) return;
+        const cur = this._CD?.dz?.state?.()?.song;
+        if (cur?.id) this.recordLike(cur);
+      };
+      document.addEventListener?.("click", this._onLikeClick, true);
+
+      // Initial cloud history sync (includes mobile/web plays & loved tracks)
+      this._cloudSyncTimer = setTimeout(() => {
+        this.syncCloudHistory().catch(() => {});
+      }, 2200);
     },
 
     teardown(CD) {
       this._run = null;
+      this._busy = false;
+      this._cloudSyncBusy = false;
       this._pollTimer?.();
+      if (this._cloudSyncTimer) clearTimeout(this._cloudSyncTimer);
+      this._cloudSyncTimer = null;
       if (this._onHide) window.removeEventListener("pagehide", this._onHide);
+      if (this._onLikeClick) document.removeEventListener?.("click", this._onLikeClick, true);
+      this._onLikeClick = null;
+      this._flowPlusActive = false;
+      this._flowPlusIds?.clear?.();
       this._flushActive("stop");
       CD.tabs.delete("mixes");
     },
 
+    async _gwCall(method, body = {}, token = "null") {
+      if (typeof fetch !== "function" || typeof location === "undefined") return null;
+      if (!/deezer\.com$/i.test(String(location.hostname || ""))) return null;
+      const url = `https://www.deezer.com/ajax/gw-light.php?method=${encodeURIComponent(method)}&input=3&api_version=1.0&api_token=${encodeURIComponent(token || "null")}`;
+      const res = await fetch(url, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "text/plain;charset=UTF-8" },
+        body: JSON.stringify(body || {})
+      });
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      return json?.results || null;
+    },
+
+    _mapGwTrack(raw, outcome, source) {
+      if (!raw || !raw.SNG_ID) return null;
+      let at = 0;
+      for (const value of [raw.TS, raw.TIMESTAMP, raw.DATE_ADD]) {
+        const n = Number(value);
+        const time = n > 0 ? (n < 1e12 ? n * 1000 : n)
+          : typeof value === "string" && /^\d{4}-\d\d-\d\d/.test(value)
+            ? Date.parse(value.replace(" ", "T")) : NaN;
+        if (Number.isFinite(time) && time > 0 && time <= 8.64e15) {
+          at = time;
+          break;
+        }
+      }
+      if (!at && outcome !== "like") return null;
+      const dur = Math.max(1, Number(raw.DURATION) || 180);
+      return {
+        trackId: String(raw.SNG_ID),
+        title: String(raw.SNG_TITLE || ""),
+        artistId: String(raw.ART_ID || ""),
+        artist: String(raw.ART_NAME || ""),
+        album: String(raw.ALB_TITLE || ""),
+        cover: /^[0-9a-f]{32}$/i.test(raw.ALB_PICTURE || "") ? String(raw.ALB_PICTURE) : "",
+        duration: dur,
+        playedSec: dur,
+        outcome,
+        source,
+        at
+      };
+    },
+
+    async syncCloudHistory(force = false) {
+      const CD = this._CD;
+      if (!this.active || !CD || this._cloudSyncBusy) return 0;
+      if (CD.getSetting("reco:cloudSync", true) === false) return 0;
+      const now = Date.now();
+      if (!force && now - (this._cloudSyncAt || 0) < 180_000) return 0;
+
+      const run = this._run;
+      const current = () => this.active && this._run === run && CD.getSetting("reco:cloudSync", true) !== false;
+      let added = 0;
+      this._cloudSyncBusy = true;
+      try {
+        const userData = await this._gwCall("deezer.getUserData", {}, "null");
+        const uid = String(userData?.USER?.USER_ID || "");
+        const token = String(userData?.checkForm || "");
+        if (!current() || !uid || !/^\d+$/.test(uid) || !token) return 0;
+
+        const [histPage, lovedPage] = await Promise.all([
+          this._gwCall("deezer.pageProfile", { user_id: uid, tab: "history", nb: 50 }, token).catch(() => null),
+          this._gwCall("deezer.pageProfile", { user_id: uid, tab: "loved", nb: 50 }, token).catch(() => null)
+        ]);
+
+        const histRaw =
+          histPage?.TAB?.history?.data ||
+          histPage?.TAB?.listening_history?.data ||
+          [];
+        const lovedRaw = lovedPage?.TAB?.loved?.data || [];
+        const lovedTotal = Number(lovedPage?.TAB?.loved?.total) || lovedRaw.length || 0;
+        if (!current()) return 0;
+        const existing = await RecoStore.all(Infinity);
+        if (!current()) return 0;
+        if (lovedPage?.TAB?.loved) this._cloudLovedTotal = lovedTotal;
+        const seenPlay = new Set();
+        const seenLike = new Set();
+        for (const r of existing) {
+          if (!r?.trackId) continue;
+          const bucket = Math.floor((Number(r.at) || 0) / 120_000);
+          if (r.outcome !== "like") seenPlay.add(`${r.trackId}:${bucket}`);
+          if (r.outcome === "like") seenLike.add(String(r.trackId));
+        }
+
+        // Insert oldest -> newest so chronological order in IndexedDB is preserved
+        const histSorted = [...histRaw].reverse();
+        for (const raw of histSorted) {
+          const rec = this._mapGwTrack(raw, "complete", "cloud_history");
+          if (!rec) continue;
+          const bucket = Math.floor(rec.at / 120_000);
+          const key = `${rec.trackId}:${bucket}`;
+          if (seenPlay.has(key)) continue;
+          seenPlay.add(key);
+          if (!current()) return added;
+          await RecoStore.add(rec);
+          added++;
+        }
+
+        for (const raw of [...lovedRaw].reverse()) {
+          const rec = this._mapGwTrack(raw, "like", "cloud_loved");
+          if (!rec || seenLike.has(rec.trackId)) continue;
+          seenLike.add(rec.trackId);
+          if (!current()) return added;
+          await RecoStore.add(rec);
+          added++;
+        }
+
+        if (!current()) return added;
+        this._cloudSyncAt = Date.now();
+        if (added > 0 || lovedTotal > 0) {
+          CD.emit("reco:history-synced", { added, lovedTotal });
+        }
+        return added;
+      } catch (err) {
+        CD.log("reco cloudSync error:", err);
+        return added;
+      } finally {
+        if (run === this._run) this._cloudSyncBusy = false;
+      }
+    },
+
+    getFlowFilters() {
+      const raw = this._CD?.getSetting("reco:flowFilters", null);
+      return {
+        activity: raw?.activity || null,
+        character: raw?.character || null,
+        mood: raw?.mood || null,
+        language: raw?.language || null
+      };
+    },
+
+    setFlowFilters(next) {
+      const clean = {
+        activity: next?.activity || null,
+        character: next?.character || null,
+        mood: next?.mood || null,
+        language: next?.language || null
+      };
+      this._CD?.setSetting("reco:flowFilters", clean);
+      this._CD?.emit("reco:filters-changed", clean);
+      return clean;
+    },
+
+    _detectSource() {
+      if (this._flowPlusActive) return "flow_plus";
+      try {
+        const ctx = window.dzPlayer?.getPlayerContext?.();
+        const type = String(ctx?.TYPE || ctx?.type || "").toLowerCase();
+        if (type.includes("flow") || type.includes("smartradio") || type.includes("radio")) {
+          return "flow";
+        }
+      } catch {}
+      return "other";
+    },
+
+    recordLike(song) {
+      if (!song?.id) return;
+      const now = Date.now();
+      if (this._lastLikedId === song.id && now - (this._lastLikedAt || 0) < 5000) return;
+      this._lastLikedId = song.id;
+      this._lastLikedAt = now;
+      RecoStore.add({
+        trackId: String(song.id),
+        title: song.title || "",
+        artistId: String(song.artistId || ""),
+        artist: song.artist || "",
+        album: song.album || "",
+        cover: song.cover || "",
+        duration: Number(song.duration) || 180,
+        playedSec: Number(song.duration) || 180,
+        outcome: "like",
+        source: this._detectSource(),
+        at: now
+      }).catch(() => {});
+    },
+
     _getBlocked() {
-      const tracks = new Set((this._CD.getSetting("reco:blockedTracks", []) || []).map(String));
-      for (const [id, until] of Object.entries(this._CD.getSetting("reco:snoozed", {}))) {
-        if (until > Date.now()) tracks.add(id);
+      const CD = this._CD || window.CleanDeezer;
+      const tracks = new Set((CD?.getSetting("reco:blockedTracks", []) || []).map(String));
+      const snoozed = CD?.getSetting("reco:snoozed", {}) || {};
+      if (snoozed && typeof snoozed === "object") {
+        for (const [id, until] of Object.entries(snoozed)) {
+          if (until > Date.now()) tracks.add(id);
+        }
       }
       return {
         tracks,
-        artists: new Set((this._CD.getSetting("reco:blockedArtists", []) || []).map(String)),
-        artistNames: this._CD.getSetting("reco:blockedArtistNames", {}) || {}
+        artists: new Set((CD?.getSetting("reco:blockedArtists", []) || []).map(String)),
+        artistNames: CD?.getSetting("reco:blockedArtistNames", {}) || {}
       };
     },
 
@@ -323,8 +606,16 @@
 
     _trackTick(state) {
       const st = state === undefined ? this._CD.dz.state() : state;
+      if (st?.playing === false && st.count === 0 && !st.song?.id) {
+        this._flushActive("stop");
+        this._flowPlusActive = false;
+        return;
+      }
       if (!st?.song?.id) return;
       const s = st.song;
+      if (this._flowPlusActive && this._flowPlusIds?.size && !this._flowPlusIds.has(String(s.id))) {
+        this._flowPlusActive = false;
+      }
 
       const active = this._activeTrack;
       const moved = Number.isInteger(active?.index) && Number.isInteger(st.index) &&
@@ -334,6 +625,7 @@
         this._activeTrack = {
           ...s,
           index: st.index,
+          source: this._detectSource(),
           startedAt: Date.now(),
           playedSec: 0
         };
@@ -356,6 +648,20 @@
         }
         this._activeTrack.playedSec += 1;
         if (st.duration > 0) this._activeTrack.duration = st.duration;
+
+        // Infinite Flow+ wave auto-refill when <= 3 tracks remain
+        if (this._flowPlusActive) {
+          if (
+            !this._busy &&
+            st.count > 0 &&
+            st.count - 1 - st.index <= 3 &&
+            Date.now() - (this._lastRefillAt || 0) > 12000 &&
+            this._CD.getSetting("reco:infiniteWave", true) !== false
+          ) {
+            this._lastRefillAt = Date.now();
+            this.generateMix(this._lastKind || "foryou", { append: true, silent: true });
+          }
+        }
       }
     },
 
@@ -382,11 +688,12 @@
         duration: dur,
         playedSec: cur.playedSec,
         outcome,
+        source: cur.source,
         at: Date.now()
       }).catch(() => {});
     },
 
-    _mapApiTrack(t, reason) {
+    _mapApiTrack(t, reason, extra = null) {
       if (!t?.id) return null;
       return {
         id: String(t.id),
@@ -396,20 +703,117 @@
         album: String(t.album?.title || ""),
         cover: String(t.md5_image || t.album?.md5_image || ""),
         duration: Number(t.duration) || 0,
+        rank: Number(t.rank) || 0,
         reason,
-        baseScore: 1
+        baseScore: 1,
+        ...(extra || {})
       };
     },
 
-    async generateMix(kind = "foryou") {
-      if (this._busy || !this.active) return;
+    async _fetchTaggedPlaylists(queries, tagKey, tagVal, reasonLabel, candidates) {
+      const CD = this._CD;
+      const q = queries[Math.floor(Math.random() * queries.length)];
+      if (!q) return;
+      const found = await CD.net.json(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=4`).catch(() => null);
+      const playlists = (found?.data || []).slice(0, 2);
+      await Promise.all(
+        playlists.map(async (pl) => {
+          const res = await CD.net.json(`https://api.deezer.com/playlist/${pl.id}/tracks?limit=20`).catch(() => null);
+          for (const t of res?.data || []) {
+            const extra = tagKey ? { [tagKey]: tagVal } : null;
+            if (tagVal === "instrumental") extra.isInstrumental = true;
+            const mapped = this._mapApiTrack(t, reasonLabel, extra);
+            if (mapped) {
+              mapped.baseScore = 1.15;
+              candidates.push(mapped);
+            }
+          }
+        })
+      );
+    },
+
+    async getHistorySummary(recentLimit = 12) {
+      const records = await RecoStore.all(Infinity).catch(() => []);
+      records.sort((a, b) => a.at - b.at);
+      const profile = RecoEngine.buildProfile(records.slice(-2000));
+      const blocked = this._getBlocked();
+
+      const recent = [];
+      const seenTrack = new Set();
+      const recentArtists = [];
+      const seenArtistName = new Set();
+      let lastLikedCover = "";
+      let likedCount = 0;
+
+      for (let i = records.length - 1; i >= 0; i--) {
+        const r = records[i];
+        if (!r?.trackId) continue;
+        if (r.outcome === "like") {
+          likedCount++;
+          if (!lastLikedCover && r.cover) lastLikedCover = r.cover;
+          continue;
+        }
+        if (r.outcome === "skip") continue;
+        const tid = String(r.trackId);
+        if (!seenTrack.has(tid) && recent.length < recentLimit) {
+          seenTrack.add(tid);
+          recent.push({
+            id: tid,
+            title: r.title || "",
+            artistId: String(r.artistId || ""),
+            artist: r.artist || "",
+            cover: r.cover || "",
+            at: Number(r.at) || 0
+          });
+        }
+        if (r.artist && !seenArtistName.has(r.artist) && recentArtists.length < 3) {
+          seenArtistName.add(r.artist);
+          recentArtists.push(r.artist);
+        }
+      }
+
+      const artistCovers = new Map();
+      for (const t of profile.tracks.values()) {
+        if (t.artistId && t.cover && !artistCovers.has(t.artistId)) {
+          artistCovers.set(t.artistId, t.cover);
+        }
+      }
+
+      const topArtists = RecoEngine.topArtists(profile, 6, blocked.artists).map((a) => ({
+        id: a.id,
+        name: a.name,
+        cover: artistCovers.get(a.id) || "",
+        plays: a.plays
+      }));
+
+      return {
+        totalRecords: records.length,
+        likedCount: Math.max(likedCount, this._cloudLovedTotal || 0),
+        lastLikedCover: lastLikedCover || recent[0]?.cover || "",
+        recent,
+        recentArtists,
+        topArtists
+      };
+    },
+
+    async generateMix(kind = "foryou", { filters = null, append = false, silent = false, seedArtist = null } = {}) {
+      if (!this.active || (append && (this._busy || !this._flowPlusActive || !this._lastMix))) return;
       const run = this._run;
-      this._busy = true;
+      const CD = this._CD;
+      const request = append ? CD.dz.playbackRequest : CD.dz.beginPlayback();
+      const job = this._busy = Symbol();
+      const initialSong = CD.dz.state()?.song?.id;
+      const current = () => run && run === this._run && this._busy === job &&
+        CD.dz.playbackRequest === request && (append
+          ? this._flowPlusActive && this._flowPlusIds?.has(String(CD.dz.state()?.song?.id))
+          : CD.dz.state()?.song?.id === initialSong);
+      this._CD.emit("reco:busy", true);
       this._CD.renderPanel();
 
       try {
-        const CD = this._CD;
+        const activeFilters = filters || this.getFlowFilters();
         const records = await RecoStore.all();
+        if (!current()) return;
         const profile = RecoEngine.buildProfile(records);
         const blocked = this._getBlocked();
         const discovery = Math.max(0, Math.min(100, Number(CD.getSetting("reco:discovery", 35)))) / 100;
@@ -437,7 +841,9 @@
           }
         } else {
           let seeds = [];
-          if (kind === "seed" && currentSong?.artistId) {
+          if (seedArtist?.id) {
+            seeds = [{ id: String(seedArtist.id), name: String(seedArtist.name || ""), score: 6 }];
+          } else if (kind === "seed" && currentSong?.artistId) {
             seeds = [{ id: currentSong.artistId, name: currentSong.artist, score: 5 }];
           } else {
             seeds = RecoEngine.topArtists(profile, 8, blocked.artists);
@@ -446,17 +852,18 @@
             }
           }
 
-          if (!seeds.length) {
-            CD.toast("Пока мало данных — включите любой трек или послушайте пару песен.");
+          const hasCuratedFilter = Boolean(activeFilters.activity || activeFilters.mood || activeFilters.language === "instrumental");
+          if (!seeds.length && !hasCuratedFilter && activeFilters.character !== "popular") {
+            if (!silent) CD.toast("Пока мало данных — включите любой трек или выберите настроение в «Настроить».");
             return;
           }
 
           const effectiveDiscovery = kind === "discovery" ? Math.max(0.75, discovery) : discovery;
           const topSeedSlice = seeds.slice(0, kind === "seed" ? 1 : 5);
+          const tasks = [];
 
-          await Promise.all(
-            topSeedSlice.map(async (seed) => {
-              // 1. Artist radio (diverse related tracks)
+          for (const seed of topSeedSlice) {
+            tasks.push((async () => {
               const radio = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/radio?limit=20`).catch(() => null);
               for (const t of radio?.data || []) {
                 const mapped = this._mapApiTrack(t, `Из радио ${seed.name}`);
@@ -466,8 +873,7 @@
                 }
               }
 
-              // 2. Artist top tracks (more weight when discovery is lower)
-              if (kind !== "discovery") {
+              if (kind !== "discovery" && activeFilters.character !== "unfamiliar") {
                 const top = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/top?limit=12`).catch(() => null);
                 for (const t of top?.data || []) {
                   const mapped = this._mapApiTrack(t, `Топ треков ${seed.name}`);
@@ -478,7 +884,6 @@
                 }
               }
 
-              // 3. Related artists -> their top tracks
               const rel = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/related?limit=6`).catch(() => null);
               const relArtists = (rel?.data || []).filter((a) => !blocked.artists.has(String(a.id))).slice(0, 3);
               await Promise.all(
@@ -493,39 +898,113 @@
                   }
                 })
               );
-            })
-          );
+            })());
+          }
+
+          if (activeFilters.activity && RecoEngine.ACTIVITY_QUERIES[activeFilters.activity]) {
+            tasks.push(
+              this._fetchTaggedPlaylists(
+                RecoEngine.ACTIVITY_QUERIES[activeFilters.activity],
+                "activityTag",
+                activeFilters.activity,
+                "Под занятие",
+                candidates
+              )
+            );
+          }
+          if (activeFilters.mood && RecoEngine.MOOD_QUERIES[activeFilters.mood]) {
+            tasks.push(
+              this._fetchTaggedPlaylists(
+                RecoEngine.MOOD_QUERIES[activeFilters.mood],
+                "moodTag",
+                activeFilters.mood,
+                "По настроению",
+                candidates
+              )
+            );
+          }
+          if (activeFilters.language === "instrumental") {
+            tasks.push(
+              this._fetchTaggedPlaylists(
+                ["instrumental lofi beats", "ambient instrumental focus"],
+                "langTag",
+                "instrumental",
+                "Без слов",
+                candidates
+              )
+            );
+          }
+          if (activeFilters.character === "popular" && !seeds.length) {
+            tasks.push((async () => {
+              const chart = await CD.net.json("https://api.deezer.com/chart/0/tracks?limit=30").catch(() => null);
+              for (const t of chart?.data || []) {
+                const mapped = this._mapApiTrack(t, "Популярное сейчас");
+                if (mapped) {
+                  mapped.baseScore = 1.2;
+                  candidates.push(mapped);
+                }
+              }
+            })());
+          }
+
+          await Promise.all(tasks);
         }
 
         const effectiveDiscovery = kind === "discovery" ? Math.max(0.75, discovery) : discovery;
-        if (!run || run !== this._run) return;
+        if (!current()) return;
+        const excludeIds = append && this._flowPlusIds ? new Set(this._flowPlusIds) : null;
         const tracks = RecoEngine.rankCandidates(candidates, {
           artistLimit: CD.getSetting("reco:artistLimit", 3),
           profile,
           blockedTracks: this._getBlocked().tracks,
           blockedArtists: this._getBlocked().artists,
           discovery: effectiveDiscovery,
-          limit: 30
+          filters: activeFilters,
+          excludeIds,
+          limit: append ? 20 : 30
         });
 
         if (!tracks.length) {
-          CD.toast("Не удалось собрать треки для микса. Попробуйте другой режим.");
+          if (!silent) CD.toast("Не удалось собрать треки для микса. Попробуйте ослабить фильтры или выбрать другой режим.");
           return;
         }
 
-        this._lastMix = { kind, at: Date.now(), tracks };
         const ids = tracks.map((t) => t.id);
-        if (CD.dz.play(ids, 0)) {
-          CD.toast(`Запущен микс: ${tracks.length} треков.`);
+        this._lastKind = kind;
+
+        if (append && this._lastMix?.tracks) {
+          if (CD.dz.queue(ids)) {
+            this._lastMix = {
+              kind,
+              at: Date.now(),
+              filters: activeFilters,
+              tracks: [...this._lastMix.tracks, ...tracks].slice(-60)
+            };
+            for (const id of ids) this._flowPlusIds.add(id);
+            CD.emit("reco:mix-updated", this._lastMix);
+          }
         } else {
-          CD.toast(`Микс собран (${tracks.length} треков), но плеер Deezer ещё не готов.`);
+          this._lastMix = { kind, at: Date.now(), filters: activeFilters, tracks };
+          this._flowPlusIds = new Set(ids);
+          if (CD.dz.play(ids, 0)) {
+            this._flowPlusActive = true;
+            if (!silent) CD.toast(`Flow+: запущено ${tracks.length} треков.`);
+          } else {
+            this._flowPlusActive = false;
+            if (!silent) CD.toast(`Микс собран (${tracks.length} треков), но плеер Deezer ещё не готов.`);
+          }
+          CD.emit("reco:mix-updated", this._lastMix);
         }
       } catch (err) {
+        if (!current()) return;
         this._CD.log("reco generateMix error:", err);
-        this._CD.toast("Ошибка генерации микса.");
+        if (!silent) this._CD.toast("Ошибка генерации микса Flow+.");
       } finally {
-        this._busy = false;
-        this._CD.renderPanel();
+        if (this._busy === job) {
+          this._busy = false;
+          this._CD.emit("reco:busy", false);
+          this._CD.renderPanel();
+        }
       }
     },
 
@@ -545,7 +1024,7 @@
       topCard.innerHTML = `
         <div class="cd-row" style="margin-bottom:12px">
           <div>
-            <div class="cd-card-title">Моя волна 2.0</div>
+            <div class="cd-card-title">Flow+</div>
             <div class="cd-muted" style="font-variant-numeric:tabular-nums">В журнале ${records.length} прослушиваний · ${profile.artists.size} артистов</div>
           </div>
           ${this._busy ? `<span class="cd-status"><span class="cd-dot live"></span>Сборка микса</span>` : ""}
@@ -575,7 +1054,12 @@
       range.addEventListener("change", () => {
         CD.setSetting("reco:discovery", Number(range.value));
       });
-      CD.renderSettingsSchema(topCard, [{ key: "reco:artistLimit", type: "range", label: "Максимум треков одного артиста", min: 1, max: 10, step: 1, default: 3 }]);
+      CD.renderSettingsSchema(topCard, [
+        { key: "reco:artistLimit", type: "range", label: "Максимум треков одного артиста", min: 1, max: 10, step: 1, default: 3 },
+        { key: "reco:infiniteWave", type: "toggle", label: "Бесконечный поток Flow+", hint: "Автоматически добавлять новые треки в очередь, когда до конца микса остаётся 3 песни", default: true },
+        { key: "reco:cloudSync", type: "toggle", label: "Синхронизация истории с аккаунтом Deezer", hint: "Подтягивает прослушивания с телефона и других устройств, а также любимые треки", default: true },
+        { key: "flow:openOnStart", type: "toggle", label: "Открывать вкладку Flow при запуске", hint: "Отключите, чтобы при старте открывалась стандартная Главная Deezer", default: true }
+      ]);
       const lastBlock = CD.getSetting("reco:lastBlock", null);
       if (lastBlock) {
         const undo = document.createElement("button");

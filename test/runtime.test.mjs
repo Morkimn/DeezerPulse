@@ -1223,6 +1223,11 @@ test("EQ attaches to detached audio and local gain matches filename format", () 
   assert.equal(sourceEl, detached);
   assert.equal(filters.length, 10);
   assert.equal(filters[0].gain.value, 4);
+  const firstSource = mod._eqSource;
+  assert.ok(mod._ensureAudioGraph({ src: "blob:second" }));
+  assert.ok(mod._ensureAudioGraph(detached));
+  assert.equal(mod._eqSource, firstSource);
+  assert.equal(filters.length, 10);
   assert.ok(setVol !== null && setVol < 0.8);
   mod.teardown(cd);
 });
@@ -1349,5 +1354,362 @@ test("Spicy Lyrics parser handles word/syllable timing and rejects line-only pay
   // Line-only payload must be rejected so fake karaoke never activates
   assert.equal(spicy.parseLyricsPlusPayload({ type: "Line", lyrics: [{ time: 1000, duration: 1000, text: "Hi" }] }), null);
   assert.equal(spicy.parseSpicyPayload({ Body: { Type: "Line", Content: [] } }), null);
+});
+
+test("Flow+ RecoEngine applies language, character, mood filters and weights Flow learning", () => {
+  const { ctx } = runtime("reco");
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  assert.ok(engine);
+
+  // Flow source boosts passive learning signal
+  assert.ok(engine.outcomeWeight("complete", "flow") > engine.outcomeWeight("complete", "other"));
+  assert.ok(engine.outcomeWeight("like", "flow") > engine.outcomeWeight("like", "other"));
+
+  // Language matcher
+  assert.equal(engine.matchesLanguage({ title: "Кино", artist: "Виктор Цой" }, "ru"), true);
+  assert.equal(engine.matchesLanguage({ title: "Starboy", artist: "The Weeknd" }, "ru"), false);
+  assert.equal(engine.matchesLanguage({ title: "Starboy", artist: "The Weeknd" }, "foreign"), true);
+  assert.equal(engine.matchesLanguage({ title: "Midnight Lo-Fi Beat", artist: "Chill" }, "instrumental"), true);
+
+  // Ranking with mood + ru filters prioritizes matching candidates
+  const now = 1_700_000_000_000;
+  const profile = engine.buildProfile([], now);
+  const ranked = engine.rankCandidates(
+    [
+      { id: "1", title: "English Pop", artist: "Artist A", artistId: "a1", rank: 200000 },
+      { id: "2", title: "Бодрый трек", artist: "Артист Б", artistId: "a2", moodTag: "energetic", rank: 150000 }
+    ],
+    { profile, filters: { mood: "energetic", language: "ru" }, now, rnd: () => 0.5 }
+  );
+  assert.equal(ranked[0].id, "2");
+});
+
+test("Flow module defaults to Flow, switches to Flow+, and resolves Deezer/cover/mood palettes", () => {
+  const { cd } = runtime("visuals", "reco", "flow");
+  const visuals = cd.modules.get("visuals");
+  const reco = cd.modules.get("reco");
+  const flow = cd.modules.get("flow");
+  assert.ok(flow);
+  visuals._CD = cd;
+  reco._CD = cd;
+  flow._CD = cd;
+
+  assert.equal(flow.getMode(), "flow");
+
+  flow.setMode("flow_plus");
+  assert.equal(flow.getMode(), "flow_plus");
+
+  // Mood filter overrides visualizer target palette cleanly
+  const defaultPal = flow._resolveTargetPalette();
+  reco.setFlowFilters({ mood: "calm" });
+  const calmPal = flow._resolveTargetPalette();
+  assert.notDeepEqual(calmPal, defaultPal);
+
+  // Palette mode switch to cover reuses visuals cover palette
+  reco.setFlowFilters({ mood: null });
+  cd.setSetting("flow:paletteMode", "cover");
+  const coverPal = flow._resolveTargetPalette();
+  assert.equal(coverPal.length, 3);
+});
+
+test("settings import preserves previous data on invalid JSON shape or failed storage", () => {
+  const { ctx, cd } = runtime();
+  let raw = '{"audio:normalize":true}', notifications = 0;
+  ctx.localStorage = { getItem: () => raw, setItem() { throw Error("quota"); } };
+  cd.on("settings:imported", () => notifications++);
+  for (const bad of [[], null, {}, { unrelated: 1 }]) assert.throws(() => cd.importSettings(bad));
+  assert.throws(() => cd.importSettings({ "audio:normalize": false }));
+  assert.equal(raw, '{"audio:normalize":true}');
+  assert.equal(notifications, 0);
+  ctx.localStorage.setItem = (_, value) => { raw = value; };
+  cd.importSettings({ "audio:normalize": false });
+  assert.equal(notifications, 1);
+  assert.equal(JSON.parse(raw)["audio:normalize"], false);
+});
+
+test("Alt+Shift+M triggers only the mix, Alt+M opens settings", () => {
+  const { ctx, cd, mod } = runtime("hotkeys", "reco");
+  const handlers = [], actions = [];
+  ctx.document.getElementById = () => ({});
+  ctx.document.addEventListener = (name, fn) => { if (name === "keydown") handlers.push(fn); };
+  cd.addStyle = cd._watchProfileMenu = () => {};
+  cd.openPanel = () => actions.push("settings");
+  cd._injectCoreUI();
+  mod("hotkeys").setup(cd);
+  mod("reco").generateMix = () => actions.push("mix");
+  for (const shiftKey of [true, false]) {
+    for (const fn of handlers) fn({ altKey: true, shiftKey, code: "KeyM", preventDefault() {} });
+  }
+  assert.deepEqual(actions, ["mix", "settings"]);
+});
+
+test("a notified update can be installed after enabling automatic updates", async () => {
+  const { cd, mod } = runtime("system");
+  const system = mod("system");
+  system._CD = cd;
+  system._run = Symbol();
+  system._checkUpdates = async () => ({ ok: true, target: "new", hasUpdate: true });
+  let calls = 0;
+  system._applyUpdate = () => calls++;
+  cd.setSetting("system:autoUpdate", false);
+  await system._checkAndMaybeAutoUpdate();
+  cd.setSetting("system:autoUpdate", true);
+  await system._checkAndMaybeAutoUpdate();
+  assert.equal(calls, 0);
+  cd.emit("player:state", { playing: false });
+  assert.equal(calls, 1);
+});
+
+test("the latest playlist wins even when an older response arrives last", async () => {
+  const { cd, mod } = runtime("playlist-sort");
+  const p = mod("playlist-sort");
+  p._CD = cd;
+  const first = Promise.withResolvers(), played = [];
+  cd.net.json = url => url.includes("/11/") ? first.promise : Promise.resolve({ data: [{ id: 22 }] });
+  cd.dz.raw = () => ({ play: options => played.push(options.id[0]) });
+  const slow = p._sortAndPlay("11", "title");
+  await p._sortAndPlay("22", "title");
+  first.resolve({ data: [{ id: 11 }] });
+  await slow;
+  assert.deepEqual(played, ["22"]);
+});
+
+function mixRuntime(...names) {
+  const env = runtime("reco", "flow", ...names);
+  const { cd, mod, ctx } = env;
+  const reco = mod("reco"), flow = mod("flow");
+  reco._CD = flow._CD = cd;
+  reco.active = flow.active = true;
+  reco._run = Symbol();
+  const rows = [], store = vm.runInContext("RecoStore", ctx);
+  store.all = async () => rows;
+  store.add = async row => rows.push(row);
+  return { ...env, reco, flow, rows, store };
+}
+
+test("empty queue ends both the timer and history session while a missing sample does not", () => {
+  const { cd, st, mod, reco, rows } = mixRuntime("sleep-timer");
+  const timer = mod("sleep-timer");
+  timer._CD = cd;
+  cd.dz.pause = () => assert.fail("paused a new session");
+  timer._startEndOfTrack();
+  for (let i = 0; i < 5; i++) reco._trackTick();
+  for (const state of [null, { song: null, playing: false, count: 0 }]) {
+    reco._trackTick(state);
+    timer._tick(state);
+    assert.equal(rows.length, state ? 1 : 0);
+  }
+  assert.equal(timer._state, null);
+  timer._tick({ ...st, song: { id: "2" } });
+  reco._trackTick();
+  assert.equal(reco._activeTrack.playedSec, 1);
+});
+
+test("history uses the source at track start and excludes likes from listening time", async () => {
+  const { ctx, st, rows, reco } = mixRuntime("stats");
+  for (let i = 0; i < 5; i++) reco._trackTick();
+  reco._flowPlusActive = true;
+  reco._trackTick({ ...st, song: { id: "2" } });
+  assert.equal(rows[0].source, "other");
+  rows.length = 0;
+  reco.recordLike({ id: "3", duration: 240 });
+  const stats = ctx.window.CleanDeezerStatsEngine;
+  assert.equal(stats.aggregate(rows).totalMinutes, 0);
+  assert.equal(stats.timeline(rows, 0, false).length, 0);
+  const summary = await reco.getHistorySummary();
+  assert.equal(summary.likedCount, 1);
+  assert.equal(summary.recent.length, 0);
+});
+
+test("only an add-favorite action inside the player records its current song", () => {
+  const { cd, ctx, reco, rows } = mixRuntime();
+  ctx.window.addEventListener = ctx.window.removeEventListener = () => {};
+  ctx.setTimeout = () => 0;
+  reco.setup(cd);
+  const click = (player, id) => reco._onLikeClick({ target: { closest: () => ({
+    closest: () => player, getAttribute: name => name === "data-testid" ? id : null
+  }) } });
+  click(false, "add_to_favorite_button_off");
+  click(true, "add_to_favorite_button_on");
+  assert.equal(rows.length, 0);
+  click(true, "add_to_favorite_button_off");
+  assert.equal(rows[0].trackId, "1");
+  reco.teardown(cd);
+});
+
+test("recent tracks use event time even when cloud history was appended later", async () => {
+  const { reco, rows } = mixRuntime();
+  rows.push({ trackId: "1", outcome: "complete", at: 1700000000000 },
+    { trackId: "2", outcome: "complete", at: 1600000000000 });
+  assert.equal((await reco.getHistorySummary(1)).recent[0].id, "1");
+});
+
+test("IndexedDB retries after failure and orders records before trimming", async () => {
+  const { ctx } = runtime("reco");
+  const store = vm.runInContext("RecoStore", ctx);
+  let calls = 0;
+  const getAll = () => {
+    const req = { result: [{ at: 2 }, { at: 1 }] };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  };
+  ctx.indexedDB = { open() {
+    if (++calls === 1) throw Error("temporary");
+    const req = { result: { transaction: () => ({ objectStore: () => ({ getAll }) }) } };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  } };
+  await assert.rejects(store.all(), /temporary/);
+  assert.equal((await store.all(1))[0].at, 2);
+  assert.equal(calls, 2);
+});
+
+test("cloud playback timestamps are stable, missing dates skipped and failed writes not counted", async () => {
+  const { cd, reco, store, rows, ctx } = mixRuntime();
+  cd.log = () => {};
+  const data = [{ SNG_ID: 1, DATE_ADD: "2026-12-01 10:00:00" }, { SNG_ID: 2 }];
+  reco._gwCall = async method => method === "deezer.getUserData"
+    ? { USER: { USER_ID: 1 }, checkForm: "ok" } : { TAB: { history: { data } } };
+  assert.equal(await reco.syncCloudHistory(true), 1);
+  vm.runInContext("Date.now = () => 1900000000000", ctx);
+  assert.equal(await reco.syncCloudHistory(true), 0);
+  assert.equal(rows[0].at, Date.parse("2026-12-01T10:00:00"));
+  data.push({ SNG_ID: 3, TS: 1700000000000 });
+  store.add = async () => { throw Error("quota"); };
+  assert.equal(await reco.syncCloudHistory(true), 0);
+  assert.equal(reco._mapGwTrack(data[2], "complete", "cloud_history").at, 1700000000000);
+});
+
+test("disabled recommendations ignore pending sync", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  const user = Promise.withResolvers();
+  reco._gwCall = method => method === "deezer.getUserData" ? user.promise :
+    Promise.resolve({ TAB: { history: { data: [{ SNG_ID: 1, TS: 1700000000 }] } } });
+  const sync = reco.syncCloudHistory(true);
+  cd._stopModule(reco);
+  user.resolve({ USER: { USER_ID: 1 }, checkForm: "ok" });
+  await sync;
+  assert.equal(rows.length, 0);
+});
+
+test("native Flow wins over pending Flow+ startup and refill", async () => {
+  for (const append of [false, true]) {
+    const { cd, ctx, reco, flow, st } = mixRuntime();
+    st.song.artistId = "12";
+    reco._flowPlusActive = append;
+    reco._flowPlusIds = new Set(["1"]);
+    reco._lastMix = { tracks: [{ id: "1" }] };
+    const radio = Promise.withResolvers(), started = Promise.withResolvers();
+    cd.net.json = async url => {
+      if (!url.includes("/radio")) return { data: [] };
+      started.resolve();
+      return radio.promise;
+    };
+    const played = [];
+    cd.dz.play = cd.dz.queue = () => played.push("stale");
+    ctx.document.querySelector = () => ({ closest: () => null, click: () => played.push("native") });
+    const job = reco.generateMix("foryou", { append });
+    await started.promise;
+    await flow._startNativeFlow();
+    radio.resolve({ data: [{ id: 42, title: "Test", artist: { id: 5, name: "Y" } }] });
+    await job;
+    assert.deepEqual(played, ["native"]);
+    assert.equal(reco._busy, false);
+  }
+});
+
+test("Flow+ popular starts on an empty profile", async () => {
+  const { cd, reco } = mixRuntime();
+  let song;
+  cd.net.json = async url => url.includes("/chart/") ? { data: [{ id: 42, artist: { id: 5 } }] } : null;
+  cd.dz.raw = () => ({ play: options => { song = options.id[0]; } });
+  await reco.generateMix("foryou", { filters: { character: "popular" } });
+  assert.equal(song, "42");
+});
+
+test("native and genre fallback Flow can pause and resume without rebuilding", async () => {
+  const { cd, flow, ctx, st } = mixRuntime();
+  let toggles = 0, plays = 0;
+  cd.dz.togglePlay = () => { toggles++; st.playing = !st.playing; };
+  ctx.window.dzPlayer = { getPlayerContext: () => ({ TYPE: "user_flow" }) };
+  cd.setSetting("flow:nativeFilters", { genre: "1" });
+  await flow._startNativeFlow();
+  await flow._startNativeFlow();
+  assert.equal(toggles, 2);
+  ctx.window.dzPlayer = { getPlayerContext: () => ({ TYPE: "track_page" }) };
+  cd.net.json = async () => ({ data: [{ id: 1 }] });
+  cd.dz.raw = () => ({ play: () => plays++ });
+  await flow._startNativeFlow({ genre: "1" });
+  await flow._startNativeFlow();
+  await flow._startNativeFlow();
+  assert.equal(plays, 1);
+  assert.equal(toggles, 4);
+});
+
+test("Flow keeps late artist results off a reopened page and shows track 25", async () => {
+  const { cd, flow, ctx, st, reco } = mixRuntime();
+  const box = () => ({ children: [], appendChild(el) { this.children.push(el); },
+    querySelector() { return this; }, addEventListener() {}, remove() {} });
+  ctx.document.createElement = box;
+  const old = box(), fresh = box(), pending = Promise.withResolvers();
+  flow._isOpen = true;
+  flow._pageEl = old;
+  cd.net.json = () => pending.promise;
+  const job = flow._renderArtistsSection({});
+  flow.close();
+  flow._pageEl = fresh;
+  flow._isOpen = true;
+  pending.resolve({ data: [{ artist: { id: 5, name: "Y" } }] });
+  await job;
+  assert.equal(flow._artistsLoaded, false);
+  await flow._renderArtistsSection({});
+  assert.equal(old.children.length, 0);
+  assert.equal(fresh.children.length, 1);
+  fresh.children = [];
+  reco._lastMix = { tracks: Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1) })) };
+  st.song.id = "25";
+  flow._renderQueue();
+  assert.match(fresh.children[24].className, /active/);
+});
+
+test("Flow ignores the settings main and restarts the canvas after visibility changes", () => {
+  const { flow, ctx } = mixRuntime();
+  ctx.document.querySelectorAll = sel => sel.includes("main") ? [{ closest: () => ({}) }] : [];
+  assert.equal(flow._findContentHost(), null);
+  const frames = [];
+  let visible;
+  ctx.document.addEventListener = (_, fn) => { visible = fn; };
+  ctx.document.removeEventListener = (_, fn) => { if (fn === visible) visible = null; };
+  ctx.requestAnimationFrame = fn => frames.push(fn);
+  flow._pageEl = { querySelector: () => ({ isConnected: true }) };
+  flow._isOpen = true;
+  flow._startVisualizer();
+  ctx.document.hidden = true;
+  frames.shift()(100);
+  ctx.document.hidden = false;
+  visible();
+  visible();
+  assert.equal(frames.length, 1);
+  flow._stopVisualizer();
+  assert.equal(visible, null);
+});
+
+test("karaoke retries after network failure and LRCLIB-only avoids karaoke requests", async () => {
+  const { ctx, mod, cd } = runtime("lyrics");
+  ctx.URLSearchParams = URLSearchParams;
+  const storage = new Map(), hosts = [];
+  ctx.localStorage = { getItem: key => storage.get(key), setItem: (key, val) => storage.set(key, val) };
+  cd.net.json = async url => { hosts.push(new URL(url).hostname); throw Error("offline"); };
+  const song = { id: "1", artist: "A", title: "B" };
+  for (let i = 0; i < 2; i++) await ctx.window.CleanDeezerSpicyLyrics.fetch(cd, song);
+  assert.deepEqual(hosts, ["lyricsplus.binimum.org", "lyricsplus.binimum.org"]);
+  const lyrics = mod("lyrics");
+  lyrics._CD = cd;
+  lyrics._overlay = { querySelector: () => ({ style: {} }) };
+  lyrics._updateOffsetUi = () => {};
+  cd.setSetting("lyrics:source", "lrclib-only");
+  hosts.length = 0;
+  await lyrics._loadTrack(song);
+  assert.deepEqual(hosts, ["lrclib.net", "lrclib.net"]);
 });
 

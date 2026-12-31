@@ -3,7 +3,7 @@
     timeline(records, sinceMs, monthly) {
       const buckets = new Map();
       for (const row of records) {
-        if (!row?.trackId || row.outcome === "skip" || !row.at || row.at < sinceMs) continue;
+        if (!row?.trackId || row.outcome === "skip" || row.outcome === "like" || !row.at || row.at < sinceMs) continue;
         const date = new Date(row.at);
         const key = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0")];
         if (!monthly) key.push(String(date.getDate()).padStart(2, "0"));
@@ -14,7 +14,7 @@
     },
 
     aggregate(records, { sinceMs = 0, topN = 10 } = {}) {
-      const filtered = (records || []).filter((r) => r && r.trackId && (Number(r.at) || 0) >= sinceMs && r.outcome !== "skip");
+      const filtered = (records || []).filter((r) => r && r.trackId && (Number(r.at) || 0) >= sinceMs && r.outcome !== "skip" && r.outcome !== "like");
       const artistMap = new Map();
       const trackMap = new Map();
       let totalSec = 0;
@@ -400,7 +400,8 @@
       const recent = document.createElement("div");
       recent.className = "cd-card";
       recent.innerHTML = '<div class="cd-card-title">Последние прослушивания</div>';
-      for (const item of records.filter(row => row.at >= sinceMs).slice(-10).reverse()) {
+      for (const item of records.filter(row => row.outcome !== "like" && row.at >= sinceMs)
+        .sort((a, b) => b.at - a.at).slice(0, 10)) {
         const row = document.createElement("div");
         row.className = "cd-row";
         row.style.marginTop = "10px";

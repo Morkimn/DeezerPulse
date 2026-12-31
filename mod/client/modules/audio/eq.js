@@ -62,7 +62,7 @@
             <label class="cd-switch"><input type="checkbox" id="cd-pop-cf-on" ${cfOn ? "checked" : ""}><span class="cd-slider"></span></label>
           </div>
           <div class="cd-audio-pop-row">
-            <span>Моя волна (микс)</span>
+            <span>Flow+ (микс)</span>
             <label class="cd-switch"><input type="checkbox" id="cd-pop-wave-on" ${recoOn ? "checked" : ""}><span class="cd-slider"></span></label>
           </div>
           <div class="cd-audio-pop-grid" id="cd-pop-wave-btns" style="display:${recoOn ? "grid" : "none"}">
@@ -149,7 +149,7 @@
         ext.querySelector("#cd-pop-wave-on").addEventListener("change", (e) => {
           CD.setEnabled("reco", e.target.checked);
           waveBtns.style.display = e.target.checked ? "grid" : "none";
-          CD.toast(e.target.checked ? "Моя волна включена" : "Моя волна отключена");
+          CD.toast(e.target.checked ? "Flow+ включён" : "Flow+ отключён");
           reposition();
         });
         waveBtns.querySelectorAll("button[data-wave]").forEach((btn) => {
@@ -172,6 +172,113 @@
         reposition();
       },
 
+      _ensureAudioGraph(audioEl, gains) {
+        const CD = this._CD;
+        if (!audioEl) return false;
+        if (this._eqAudioEl === audioEl) {
+          if (this._eqCtx?.state === "suspended") this._eqCtx.resume().catch(() => {});
+          return true;
+        }
+        const src = audioEl.currentSrc || audioEl.src || "";
+        // Wait until an actual same-origin/MSE audio stream is loaded (never hijack empty <audio> before playback)
+        const isSafeOrigin =
+          Boolean(src) &&
+          (src.startsWith("blob:") ||
+            src.startsWith(location.origin) ||
+            Boolean(audioEl.crossOrigin));
+        if (!src) return false;
+        if (!isSafeOrigin) {
+          if (!this._eqWarnedCors && CD?.getSetting("audio:eqEnabled", false) === true) {
+            this._eqWarnedCors = true;
+            CD.toast("Эквалайзер активен на полных треках (на превью отключён во избежание потери звука)");
+          }
+          return false;
+        }
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return false;
+          if (!this._eqCtx) this._eqCtx = new AudioCtx();
+          if (this._eqCtx.state === "suspended") this._eqCtx.resume().catch(() => {});
+          // Each element can have only one source. Both decks share the same EQ.
+          this._eqSources ??= new WeakMap();
+          if (this._eqFilters.length) {
+            let source = this._eqSources.get(audioEl);
+            if (!source) {
+              source = this._eqCtx.createMediaElementSource(audioEl);
+              source.connect(this._eqFilters[0]);
+              this._eqSources.set(audioEl, source);
+            }
+            this._eqSource = source;
+            this._eqAudioEl = audioEl;
+            return true;
+          }
+          this._eqSource = this._eqCtx.createMediaElementSource(audioEl);
+          this._eqSources.set(audioEl, this._eqSource);
+          this._eqFilters = AudioMath.EQ_FREQS.map((freq, idx) => {
+            const f = this._eqCtx.createBiquadFilter();
+            f.type = idx === 0 ? "lowshelf" : idx === AudioMath.EQ_FREQS.length - 1 ? "highshelf" : "peaking";
+            f.frequency.value = freq;
+            f.Q.value = 1.4;
+            f.gain.value = gains ? gains[idx] : 0;
+            return f;
+          });
+          let prev = this._eqSource;
+          for (const f of this._eqFilters) {
+            prev.connect(f);
+            prev = f;
+          }
+          if (typeof this._eqCtx.createAnalyser === "function") {
+            this._analyser = this._eqCtx.createAnalyser();
+            this._analyser.fftSize = 256;
+            this._analyser.smoothingTimeConstant = 0.78;
+            this._analyserData = new Uint8Array(this._analyser.frequencyBinCount);
+            prev.connect(this._analyser);
+            this._analyser.connect(this._eqCtx.destination);
+          } else {
+            prev.connect(this._eqCtx.destination);
+          }
+          this._eqAudioEl = audioEl;
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      attachAnalyser() {
+        const audioEl = this._findActiveAudio?.();
+        if (!audioEl) return false;
+        const eqOn = this._CD?.getSetting("audio:eqEnabled", false) === true;
+        const gains = eqOn
+          ? AudioMath.sanitizeEqGains(this._CD?.getSetting("audio:eqGains", AudioMath.EQ_PRESETS.flat.gains))
+          : AudioMath.EQ_PRESETS.flat.gains;
+        return this._ensureAudioGraph(audioEl, gains);
+      },
+
+      getAudioLevels() {
+        if (!this._analyser || !this._analyserData || this._eqCtx?.state !== "running") {
+          return { bass: 0, mid: 0, high: 0, energy: 0, active: false };
+        }
+        try {
+          this._analyser.getByteFrequencyData(this._analyserData);
+          const d = this._analyserData;
+          const n = d.length;
+          const avg = (from, to) => {
+            const hi = Math.min(n, to);
+            if (hi <= from) return 0;
+            let sum = 0;
+            for (let i = from; i < hi; i++) sum += d[i];
+            return sum / ((hi - from) * 255);
+          };
+          const bass = avg(0, 6);
+          const mid = avg(6, 28);
+          const high = avg(28, 72);
+          const energy = bass * 0.5 + mid * 0.35 + high * 0.15;
+          return { bass, mid, high, energy, active: energy > 0.004 };
+        } catch {
+          return { bass: 0, mid: 0, high: 0, energy: 0, active: false };
+        }
+      },
+
       _syncEq() {
         const CD = this._CD;
         const enabled = CD.getSetting("audio:eqEnabled", false) === true;
@@ -184,47 +291,7 @@
         const audioEl = this._findActiveAudio();
         if (!audioEl) return;
 
-        if (this._eqAudioEl !== audioEl) {
-          const src = audioEl.currentSrc || audioEl.src || "";
-          // Wait until an actual same-origin/MSE audio stream is loaded (never hijack empty <audio> before playback)
-          const isSafeOrigin =
-            Boolean(src) &&
-            (src.startsWith("blob:") ||
-              src.startsWith(location.origin) ||
-              Boolean(audioEl.crossOrigin));
-          if (!src) return;
-          if (!isSafeOrigin) {
-            if (!this._eqWarnedCors) {
-              this._eqWarnedCors = true;
-              CD.toast("Эквалайзер активен на полных треках (на превью отключён во избежание потери звука)");
-            }
-            return;
-          }
-          try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            if (!this._eqCtx) this._eqCtx = new AudioCtx();
-            if (this._eqCtx.state === "suspended") this._eqCtx.resume().catch(() => {});
-            this._eqSource = this._eqCtx.createMediaElementSource(audioEl);
-            this._eqFilters = AudioMath.EQ_FREQS.map((freq, idx) => {
-              const f = this._eqCtx.createBiquadFilter();
-              f.type = idx === 0 ? "lowshelf" : idx === AudioMath.EQ_FREQS.length - 1 ? "highshelf" : "peaking";
-              f.frequency.value = freq;
-              f.Q.value = 1.4;
-              f.gain.value = gains[idx];
-              return f;
-            });
-            let prev = this._eqSource;
-            for (const f of this._eqFilters) {
-              prev.connect(f);
-              prev = f;
-            }
-            prev.connect(this._eqCtx.destination);
-            this._eqAudioEl = audioEl;
-          } catch {
-            return;
-          }
-        }
+        if (!this._ensureAudioGraph(audioEl, gains)) return;
 
         if (this._eqCtx?.state === "suspended") this._eqCtx.resume().catch(() => {});
         this._eqFilters.forEach((f, i) => {

@@ -148,7 +148,7 @@
       const seenKeys = new Set();
 
       for (const el of nodes) {
-        if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player")) continue;
+        if (el.closest("#cd-panel-backdrop, #cd-lyrics-overlay, #page_player, #cd-sidebar-flow-item")) continue;
 
         const box = el.closest("li") || el;
         const wasHidden = box.getAttribute("data-cd-menu-hidden") === "1";

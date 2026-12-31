@@ -1354,6 +1354,17 @@
               this._lastCover = "";
             }
           }
+        },
+        {
+          key: "flow:paletteMode",
+          type: "select",
+          label: "Палитра визуализатора Flow",
+          hint: "Фирменные цвета Deezer или динамическая палитра из обложки текущего трека",
+          default: "deezer",
+          options: [
+            { value: "deezer", label: "Цвета Deezer" },
+            { value: "cover", label: "Цвета обложки" }
+          ]
         }
       ]);
       el.appendChild(themeCard);

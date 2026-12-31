@@ -23,7 +23,7 @@
     ],
     "Моя музыка": [
       ["queues", "Очереди", "сохранённые"],
-      ["mixes", "Моя волна", "миксы рекомендации скрыть блокировка дизлайк"],
+      ["mixes", "Flow+", "flow миксы рекомендации скрыть блокировка дизлайк"],
       ["stats", "Статистика", "история прослушивания артисты треки"]
     ],
     "Интерфейс и управление": [
@@ -192,7 +192,8 @@
     _saveSettings(obj) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-      } catch {}
+        return true;
+      } catch { return false; }
     },
 
     exportSettings() {
@@ -200,8 +201,11 @@
     },
 
     importSettings(obj) {
-      if (!obj || typeof obj !== "object") throw new Error("Некорректный JSON настроек");
-      this._saveSettings(obj);
+      if (!obj || typeof obj !== "object" || Array.isArray(obj) ||
+          !Object.keys(obj).some(key => key.includes(":"))) {
+        throw new Error("Выберите резервную копию настроек DeezerPulse.");
+      }
+      if (!this._saveSettings(obj)) throw new Error("Не удалось сохранить настройки. Проверьте свободное место.");
       this.emit("settings:imported", obj);
       this.renderPanel();
     },
@@ -401,10 +405,16 @@
         };
       },
 
+      // Only the latest user request may replace playback after an async lookup.
+      beginPlayback() {
+        return this.playbackRequest = Symbol();
+      },
+
       play(ids, index = 0) {
         const p = this.raw();
         const clean = (ids || []).map(String).filter((id) => /^\d{1,12}$/.test(id));
         if (!p || !clean.length || typeof p.play !== "function") return false;
+        this.beginPlayback();
         p.play({
           type: "track",
           id: clean,
@@ -1378,7 +1388,7 @@
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && this._panelOpen) {
           this.closePanel();
-        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyM") {
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyM") {
           e.preventDefault();
           this._panelOpen ? this.closePanel() : this.openPanel(this._activeTab);
         }

@@ -541,7 +541,14 @@ e.app.on("web-contents-created",function(_ev,wc){
     if(!re.test(url))return;
     whenBridgeReady(function(){
       if(wc.isDestroyed())return;
-      var bootBridge="window.__CD_BRIDGE__="+JSON.stringify({url:bridgeUrl,token:bridgeToken})+";";
+      var rpcPort=45721;
+      try{
+        var rpcDir=process.env.APPDATA||process.env.LOCALAPPDATA||process.cwd();
+        var rpcConfig=JSON.parse(fs.readFileSync(path.join(rpcDir,"BetterDeezerRPC","config.json"),"utf8"));
+        var port=Number(rpcConfig.controlPort);
+        if(Number.isInteger(port)&&port>=1024&&port<=65535)rpcPort=port;
+      }catch(_){}
+      var bootBridge="window.__CD_BRIDGE__="+JSON.stringify({url:bridgeUrl,token:bridgeToken,rpcPort:rpcPort})+";";
       wc.executeJavaScript(bootBridge).catch(function(){}).finally(function(){
         runFile(wc,bundlePath,function(){
           fs.readdir(pluginsDir,function(err,files){

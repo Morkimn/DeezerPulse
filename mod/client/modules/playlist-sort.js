@@ -197,8 +197,11 @@
 
     async _sortAndPlay(playlistId, mode) {
       const CD = this._CD;
+      const request = CD.dz.beginPlayback();
+      const initialSong = CD.dz.state()?.song?.id;
       try {
         const tracks = await this._tracks(playlistId);
+        if (request !== CD.dz.playbackRequest || CD.dz.state()?.song?.id !== initialSong) return;
         if (!tracks.length) {
           CD.toast("Не удалось загрузить треки плейлиста (возможно, он приватный).");
           return;
@@ -228,6 +231,7 @@
           CD.toast("Плеер Deezer ещё не готов");
         }
       } catch (err) {
+        if (request !== CD.dz.playbackRequest) return;
         CD.log("playlist-sort error:", err);
         CD.toast("Ошибка загрузки плейлиста.");
       }

@@ -27,6 +27,7 @@ const MODULE_ORDER = [
   "modules/lyrics.js",
   "modules/miniplayer.js",
   "modules/reco.js",
+  "modules/flow.js",
   "modules/stats.js",
   "modules/discord-rpc.js",
   "modules/system.js"

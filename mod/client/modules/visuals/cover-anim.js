@@ -150,6 +150,16 @@
         this._bgTgtC2 = c2;
       },
 
+      getCoverPalette() {
+        return [this._bgTgtC1.slice(), this._bgTgtC2.slice()];
+      },
+
+      ensureCoverPalette(song) {
+        if (!song?.cover || song.cover === this._lastCover) return;
+        this._lastCover = song.cover;
+        this._sampleAccent?.(this._CD?.dz?.coverUrl?.(song.cover, 96));
+      },
+
       _stopCoverAnim() {
         if (this._bgRaf && typeof cancelAnimationFrame === "function") {
           cancelAnimationFrame(this._bgRaf);
