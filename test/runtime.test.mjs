@@ -422,9 +422,41 @@ function overlapRuntime({ play = () => Promise.resolve(), next = () => true } = 
   cd._samplePlayer();
   assert.equal(shadowPlayed, true);
   assert.equal(shadowTime, 115);
+  mainAudio.currentTime += .06;
   a._shadow.audio.currentTime += .06;
   return { cd, a, st, ctx, calls: () => nextCalled };
 }
+
+test("a late copy catches up silently before taking over the outgoing track", async () => {
+  const { cd, a, st, calls } = overlapRuntime();
+  await Promise.resolve();
+  const main = a._findActiveAudio();
+  const copy = a._shadow.audio;
+  main.currentTime = st.position = copy.currentTime + .08;
+  cd._samplePlayer();
+  assert.equal(calls(), 0);
+  assert.equal(copy.volume, 0);
+  assert.ok(copy.playbackRate > 1);
+  main.currentTime = st.position = copy.currentTime = main.currentTime + .24;
+  cd._samplePlayer();
+  assert.equal(calls(), 1);
+  assert.equal(copy.playbackRate, 1);
+  assert.ok(copy.volume > 0);
+});
+
+test("an unsynchronised copy never becomes audible or skips the track", async () => {
+  const { cd, a, st, calls } = overlapRuntime();
+  await Promise.resolve();
+  const copy = a._shadow.audio;
+  a._findActiveAudio().currentTime = st.position = copy.currentTime + .10;
+  cd._samplePlayer();
+  a._shadow.deadline = Date.now() - 1;
+  cd._samplePlayer();
+  assert.equal(calls(), 0);
+  assert.equal(copy.volume, 0);
+  assert.equal(a._shadow, null);
+  assert.ok(st.volume > .7);
+});
 
 test("overlap waits for playback and keeps A quiet until B has a duration", async () => {
   const { cd, a, st, calls } = overlapRuntime();
@@ -678,6 +710,7 @@ test("overlap preserves per-segment offsets after a seek instead of overwriting 
   assert.equal(offsets[0], 324.96);
   assert.deepEqual(offsets, starts);
   await Promise.resolve();
+  main.currentTime += .06;
   a._shadow.audio.currentTime += .06;
   a._tick(st);
   assert.equal(skips, 1);
@@ -725,6 +758,7 @@ test("overlap accepts a late final segment and uses media time despite rounded p
   a._tick(st);
   assert.equal(finished, 1);
   await Promise.resolve();
+  main.currentTime += .06;
   a._shadow.audio.currentTime += .06;
   a._tick(st);
   assert.equal(skips, 1);

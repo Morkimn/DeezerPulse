@@ -834,16 +834,28 @@
           return false;
         }
         if (Date.now() >= sh.deadline || sh.audio.ended) {
-          this._transitionStatus("Копия не начала играть вовремя. Использовано затухание.");
+          this._transitionStatus("Копия не успела синхронизироваться. Использовано затухание.");
           this._stopShadowDeck();
           return false;
         }
         if (!sh.started || sh.audio.seeking || sh.audio.currentTime <= sh.seekPosition) return false;
-        if (sh.audio.paused || Math.abs(sh.audio.currentTime - main.currentTime) > 0.35) {
+        const drift = main.currentTime - sh.audio.currentTime;
+        if (sh.audio.paused || !Number.isFinite(drift) || Math.abs(drift) > 0.35) {
           this._transitionStatus("Копия отстала от плеера. Использовано затухание.");
           this._stopShadowDeck();
           return false;
         }
+        // Correct startup latency while silent. Seeking again would restart buffering.
+        const rate = main.playbackRate || 1;
+        const syncing = Math.abs(drift) > 0.012;
+        try {
+          const correction = syncing ? Math.max(-0.4, Math.min(0.4, drift / 0.12)) : 0;
+          if (sh.audio.playbackRate !== rate + correction) sh.audio.playbackRate = rate + correction;
+        } catch {
+          this._stopShadowDeck();
+          return false;
+        }
+        if (syncing) return false;
         sh.start = sh.audio.currentTime;
         sh.duration = sh.end == null ? remaining : sh.end - sh.start;
         const copyLeft = sh.audio.duration - sh.start;
@@ -869,6 +881,8 @@
         sh.title = st.song.title || st.song.id;
         this._attempt = null;
         sh.waiting = true;
+        // Silence the original before raising the copy's volume in _fadeShadow.
+        if (this._media?.has(main)) this._applyFade(norm, 0, st.volume);
         this._transitionStatus("Копия играет. Ожидание следующего трека.");
       }
 
@@ -1311,7 +1325,7 @@
           if (this._shadow?.fading) this._transitionStatus("Наложение запущено.");
         }
         if (waiting || this._pendingFadeIn) {
-          fadeMult = 0.02;
+          fadeMult = waiting && this._media?.has(this._findActiveAudio()) ? 0 : 0.02;
         } else if (effFade > 0) {
           if (!freshSource && remaining <= effFade && remaining >= 0) {
             fadeMult = AudioMath.fadeOutFactor(1 - remaining / effFade, smooth);
