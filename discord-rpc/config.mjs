@@ -1,5 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { STATUS_DISPLAY_TYPES } from "./activity.mjs";
 
 export const DEFAULT_CONTROL_PORT = 45721;
@@ -69,20 +70,46 @@ export function sanitizeConfig(raw) {
   };
 }
 
-export async function loadConfig(path = getConfigPath()) {
+async function readConfig(path) {
   try {
-    const raw = await readFile(path, "utf8");
-    return sanitizeConfig(JSON.parse(raw));
+    const raw = JSON.parse(await readFile(path, "utf8"));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("Некорректный формат настроек Discord RPC");
+    return sanitizeConfig(raw);
   } catch (error) {
     if (error?.code === "ENOENT") return { ...DEFAULT_CONFIG };
-    return { ...DEFAULT_CONFIG };
+    throw error;
   }
 }
 
-export async function saveConfig(patch, path = getConfigPath()) {
-  const current = await loadConfig(path);
+export async function loadConfig(path = getConfigPath()) {
+  return readConfig(path).catch(() => ({ ...DEFAULT_CONFIG }));
+}
+
+async function writeConfig(patch, path) {
+  const current = await readConfig(path);
   const next = sanitizeConfig({ ...current, ...patch });
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+    await rename(tmp, path);
+  } finally {
+    await rm(tmp, { force: true });
+  }
   return next;
+}
+
+const pendingWrites = new Map();
+
+export async function saveConfig(patch, path = getConfigPath()) {
+  const file = resolve(path);
+  const key = process.platform === "win32" ? file.toLowerCase() : file;
+  const previous = pendingWrites.get(key) || Promise.resolve();
+  const job = previous.catch(() => {}).then(() => writeConfig(patch, file));
+  pendingWrites.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (pendingWrites.get(key) === job) pendingWrites.delete(key);
+  }
 }

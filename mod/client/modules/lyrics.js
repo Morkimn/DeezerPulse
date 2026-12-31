@@ -116,446 +116,7 @@
 
     setup(CD) {
       this._CD = CD;
-      CD.addStyle(
-        "lyrics",
-        `
-        [data-cd-orig-lyrics="1"],
-        #page_player [data-testid="lyrics_button"],
-        #page_player button[data-testid*="lyrics" i]:not(#cd-player-lyrics-btn),
-        [data-testid="player_bar"] [data-testid="lyrics_button"],
-        [data-testid="player_bar"] button[data-testid*="lyrics" i]:not(#cd-player-lyrics-btn) {
-          display: none !important;
-        }
-        #cd-player-lyrics-btn {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 32px;
-          height: 32px;
-          padding: 0;
-          margin: 0;
-          background: transparent;
-          border: none;
-          border-radius: 50%;
-          color: inherit;
-          opacity: 0.78;
-          cursor: pointer;
-          vertical-align: middle;
-          align-self: center;
-          transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
-          flex-shrink: 0;
-        }
-        #cd-player-lyrics-btn:hover {
-          opacity: 1;
-          background: rgba(128, 128, 128, 0.16);
-        }
-        #cd-player-lyrics-btn.active {
-          opacity: 1;
-          color: #a238ff;
-        }
-        #cd-player-lyrics-btn svg {
-          width: 20px;
-          height: 20px;
-          display: block;
-        }
-        html.cd-lyrics-lock,
-        body.cd-lyrics-lock {
-          overflow: hidden !important;
-          scrollbar-gutter: auto !important;
-          background: #0e0e10 !important;
-        }
-        html.cd-lyrics-lock::-webkit-scrollbar,
-        body.cd-lyrics-lock::-webkit-scrollbar {
-          display: none !important;
-          width: 0 !important;
-          height: 0 !important;
-        }
-        #cd-lyrics-overlay {
-          position: fixed;
-          inset: -2px;
-          width: calc(100% + 4px);
-          height: calc(100% + 4px);
-          box-sizing: border-box;
-          z-index: 2147483635;
-          background: #0e0e10;
-          color: #f5f5f7;
-          display: none;
-          grid-template-columns: minmax(320px, 44%) 1fr;
-          align-items: center;
-          gap: 48px;
-          padding: 48px 64px;
-          overflow: hidden;
-          font-family: inherit;
-          -webkit-app-region: no-drag !important;
-        }
-        #cd-lyrics-overlay * {
-          -webkit-app-region: no-drag !important;
-        }
-        #cd-lyrics-overlay.open { display: grid; }
-        .cd-lyr-bg {
-          position: absolute;
-          inset: -60px;
-          background-size: cover;
-          background-position: center;
-          filter: blur(72px) brightness(0.45) saturate(1.15);
-          transform: scale(1.18);
-          z-index: 0;
-          transition: background-image 400ms ease;
-          pointer-events: none;
-        }
-        .cd-lyr-bg::after {
-          content: "";
-          position: absolute;
-          inset: 0;
-          background: radial-gradient(circle at 30% 50%, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.52));
-        }
-        .cd-lyr-actions {
-          position: fixed;
-          top: 24px;
-          right: 28px;
-          z-index: 5;
-          display: flex;
-          align-items: center;
-          padding: 4px;
-          margin: -4px;
-        }
-        .cd-lyr-icon-btn {
-          position: relative;
-          z-index: 2;
-          width: 36px;
-          height: 36px;
-          padding: 0;
-          line-height: 0;
-          border-radius: 50%;
-          border: 1px solid rgba(255, 255, 255, 0.14);
-          background: rgba(255, 255, 255, 0.1);
-          color: #ffffff;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          flex-shrink: 0;
-          backdrop-filter: blur(12px);
-          transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .cd-lyr-icon-btn svg { pointer-events: none; }
-        .cd-lyr-icon-btn:hover { background: rgba(255, 255, 255, 0.22); }
-        .cd-lyr-icon-btn:active { transform: scale(0.94); }
-        #cd-lyr-native { display: none; margin-right: 8px; }
-        #cd-lyr-native.show { display: inline-flex; }
-        .cd-lyr-offset-group {
-          display: none;
-          align-items: center;
-          gap: 2px;
-          height: 36px;
-          max-width: 0;
-          padding: 0;
-          margin-right: 0;
-          border-radius: 18px;
-          border: 1px solid transparent;
-          background: rgba(255, 255, 255, 0.1);
-          backdrop-filter: blur(12px);
-          color: #ffffff;
-          font-size: 12px;
-          font-variant-numeric: tabular-nums;
-          opacity: 0;
-          overflow: hidden;
-          white-space: nowrap;
-          pointer-events: none;
-          transform: translateX(18px) scale(0.92);
-          transform-origin: right center;
-          transition:
-            max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
-            padding 300ms cubic-bezier(0.22, 1, 0.36, 1),
-            margin-right 300ms cubic-bezier(0.22, 1, 0.36, 1),
-            opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
-            transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
-            border-color 240ms ease;
-        }
-        .cd-lyr-offset-group.show { display: inline-flex; }
-        .cd-lyr-actions:hover .cd-lyr-offset-group.show,
-        .cd-lyr-actions:focus-within .cd-lyr-offset-group.show {
-          max-width: 140px;
-          padding: 0 6px;
-          margin-right: 10px;
-          border-color: rgba(255, 255, 255, 0.14);
-          opacity: 1;
-          pointer-events: auto;
-          transform: translateX(0) scale(1);
-        }
-        .cd-lyr-offset-btn {
-          width: 24px;
-          height: 24px;
-          padding: 0;
-          border: none;
-          border-radius: 50%;
-          background: transparent;
-          color: #ffffff;
-          font-size: 15px;
-          line-height: 1;
-          cursor: pointer;
-          flex-shrink: 0;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          transition: background-color 140ms ease, transform 120ms ease;
-        }
-        .cd-lyr-offset-btn:hover { background: rgba(255, 255, 255, 0.2); }
-        .cd-lyr-offset-btn:active { transform: scale(0.9); }
-        .cd-lyr-offset-val {
-          min-width: 46px;
-          text-align: center;
-          cursor: pointer;
-          opacity: 0.92;
-          user-select: none;
-          flex-shrink: 0;
-        }
-
-        .cd-lyr-left {
-          position: relative;
-          z-index: 2;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 18px;
-          width: 100%;
-        }
-        .cd-lyr-cover-box {
-          position: relative;
-          width: clamp(300px, min(33vw, 52vh), 500px);
-          aspect-ratio: 1;
-          border-radius: 14px;
-          overflow: hidden;
-          box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
-          background: #1b1b1e;
-        }
-        .cd-lyr-cover {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-          display: block;
-        }
-        .cd-lyr-controls {
-          position: absolute;
-          inset: 0;
-          background: rgba(0, 0, 0, 0.46);
-          backdrop-filter: blur(4px);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 20px;
-          opacity: 0;
-          pointer-events: none;
-          transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .cd-lyr-cover-box:hover .cd-lyr-controls {
-          opacity: 1;
-          pointer-events: auto;
-        }
-        .cd-lyr-ctrl-btn {
-          width: 44px;
-          height: 44px;
-          padding: 0;
-          line-height: 0;
-          border-radius: 50%;
-          border: none;
-          background: rgba(255, 255, 255, 0.14);
-          color: #ffffff;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .cd-lyr-ctrl-btn.primary {
-          width: 56px;
-          height: 56px;
-          background: #ffffff;
-          color: #141415;
-        }
-        .cd-lyr-ctrl-btn:hover { background: rgba(255, 255, 255, 0.26); }
-        .cd-lyr-ctrl-btn.primary:hover { background: #f0f0f2; }
-        .cd-lyr-ctrl-btn:active { transform: scale(0.95); }
-
-        .cd-lyr-info {
-          width: clamp(300px, min(33vw, 52vh), 500px);
-          text-align: center;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 4px;
-        }
-        .cd-lyr-track {
-          font-size: clamp(16px, 1.2vw, 20px);
-          font-weight: 600;
-          line-height: 1.3;
-          color: #ffffff;
-          max-width: 100%;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .cd-lyr-artist {
-          font-size: clamp(14px, 1vw, 17px);
-          font-weight: 400;
-          color: rgba(255, 255, 255, 0.68);
-          max-width: 100%;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .cd-lyr-meta {
-          font-size: 11px;
-          color: rgba(255, 255, 255, 0.42);
-          margin-top: 2px;
-        }
-        .cd-lyr-progress {
-          width: clamp(300px, min(33vw, 52vh), 500px);
-          height: 14px;
-          display: flex;
-          align-items: center;
-          cursor: pointer;
-        }
-        .cd-lyr-progress-track {
-          width: 100%;
-          height: 3px;
-          border-radius: 2px;
-          background: rgba(255, 255, 255, 0.2);
-          overflow: hidden;
-          transition: height 150ms cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .cd-lyr-progress:hover .cd-lyr-progress-track { height: 5px; }
-        .cd-lyr-progress-fill {
-          height: 100%;
-          width: 0%;
-          background: #ffffff;
-          border-radius: 2px;
-          transition: width 220ms linear;
-        }
-
-        .cd-lyr-right {
-          position: relative;
-          z-index: 2;
-          height: 78vh;
-          overflow-y: auto;
-          scroll-behavior: auto !important;
-          scrollbar-width: none;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 26px;
-          padding: 34vh 24px;
-          -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
-          mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%);
-        }
-        .cd-lyr-right::-webkit-scrollbar { display: none; }
-        #cd-lyr-canvas {
-          position: absolute;
-          inset: 0;
-          width: 100%;
-          height: 100%;
-          z-index: 0;
-          pointer-events: none;
-          display: none;
-        }
-        #cd-lyr-canvas.active { display: block; }
-        .cd-lyr-line {
-          max-width: 660px;
-          text-align: center;
-          font-size: var(--cd-lyr-size, clamp(22px, 2.4vw, 34px));
-          line-height: 1.34;
-          font-weight: 700;
-          color: #ffffff;
-          opacity: 0.22;
-          filter: blur(1.4px);
-          transform: scale(0.95);
-          transform-origin: center center;
-          will-change: transform, opacity, filter;
-          cursor: pointer;
-          transition:
-            opacity 650ms cubic-bezier(0.25, 0.8, 0.25, 1),
-            filter 650ms cubic-bezier(0.25, 0.8, 0.25, 1),
-            transform 650ms cubic-bezier(0.25, 0.8, 0.25, 1),
-            text-shadow 650ms cubic-bezier(0.25, 0.8, 0.25, 1);
-        }
-        .cd-lyr-line.near {
-          opacity: 0.48;
-          filter: blur(0.45px);
-          transform: scale(0.985);
-        }
-        .cd-lyr-line:hover {
-          opacity: 0.88;
-          filter: blur(0px);
-          transform: scale(1);
-        }
-        .cd-lyr-line.active {
-          opacity: 1;
-          filter: blur(0px);
-          transform: scale(1.045);
-          text-shadow: 0 4px 26px rgba(255, 255, 255, 0.22);
-        }
-        .cd-lyr-line.syllable {
-          text-shadow: none;
-          display: flex;
-          flex-wrap: wrap;
-          justify-content: center;
-          align-items: baseline;
-          row-gap: 4px;
-        }
-        .cd-lyr-line.syllable.duet {
-          opacity: 0.24;
-          font-style: italic;
-        }
-        .cd-lyr-line.syllable.active {
-          transform: scale(1.035);
-          opacity: 1;
-          filter: none;
-        }
-        .cd-lyr-word {
-          display: inline-flex;
-          align-items: baseline;
-          white-space: nowrap;
-        }
-        .cd-lyr-word.sp {
-          margin-right: 0.28em;
-        }
-        .cd-lyr-syl {
-          display: inline-block;
-          background: linear-gradient(
-            90deg,
-            #ffffff 0%,
-            #ffffff calc(var(--p, 0%) - 16%),
-            rgba(255, 255, 255, 0.32) var(--p, 0%),
-            rgba(255, 255, 255, 0.32) 100%
-          );
-          -webkit-background-clip: text;
-          background-clip: text;
-          -webkit-text-fill-color: transparent;
-          transform: translate3d(0, var(--y, 0px), 0) scale(var(--s, 1));
-          filter: drop-shadow(0 0 var(--g, 0px) rgba(255, 255, 255, var(--ga, 0)));
-          will-change: transform;
-        }
-        .cd-lyr-line.syllable:not(.active) .cd-lyr-syl {
-          -webkit-text-fill-color: #ffffff;
-          background: none;
-          transform: none;
-          filter: none;
-        }
-        .cd-lyr-line.plain {
-          opacity: 0.88;
-          filter: none;
-          cursor: default;
-          font-weight: 500;
-          font-size: clamp(18px, 1.8vw, 24px);
-        }
-        @media (max-width: 860px) {
-          #cd-lyrics-overlay { grid-template-columns: 1fr; padding: 32px 24px; gap: 24px; }
-          .cd-lyr-cover-box, .cd-lyr-info, .cd-lyr-progress { width: min(260px, 64vw); }
-          .cd-lyr-right { height: 42vh; padding: 14vh 12px; }
-        }
-        `
-      );
+      this._injectLyricsStyles(CD);
 
       CD.registerTab("lyrics", {
         title: "Тексты песен",
@@ -666,6 +227,11 @@
                 <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
               </button>
             </div>
+            <button type="button" class="cd-lyr-cover-lyr-btn" id="cd-lyr-toggle-text" title="Скрыть / показать текст" aria-label="Скрыть / показать текст">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
+                <path d="M4 6h16M4 11h12M4 16h14M4 21h9"></path>
+              </svg>
+            </button>
           </div>
           <div class="cd-lyr-info">
             <div class="cd-lyr-track" id="cd-lyr-track">—</div>
@@ -727,6 +293,13 @@
       overlay.querySelector("#cd-lyr-prev").addEventListener("click", () => CD.dz.prev());
       overlay.querySelector("#cd-lyr-next").addEventListener("click", () => CD.dz.next());
       overlay.querySelector("#cd-lyr-playpause").addEventListener("click", () => CD.dz.togglePlay());
+      overlay.querySelector("#cd-lyr-toggle-text").addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this._hasLyrics) return;
+        this._lyricsHidden = !this._lyricsHidden;
+        this._syncLyricsLayout();
+      });
 
       const prog = overlay.querySelector("#cd-lyr-progress");
       const seekAt = (clientX) => {
@@ -793,6 +366,7 @@
       document.documentElement.classList.remove("cd-lyrics-lock");
       document.body.classList.remove("cd-lyrics-lock");
       CD._lyricsOpen = false;
+      CD.modules.get("flow")?._onVizVisibility?.();
       CD.syncTheme?.();
       this._closeFloatWin();
       this._overlay?.remove();
@@ -941,6 +515,7 @@
     toggle(force) {
       this._open = typeof force === "boolean" ? force : !this._open;
       this._CD._lyricsOpen = this._open;
+      this._CD.modules.get("flow")?._onVizVisibility?.();
       this._CD.modules.get("visuals")?._syncCoverAnim?.();
       document.documentElement.classList.toggle("cd-lyrics-lock", this._open);
       document.body.classList.toggle("cd-lyrics-lock", this._open);
@@ -1067,6 +642,25 @@
       return text ? { plainLyrics: text, label: "Deezer" } : null;
     },
 
+    _syncLyricsLayout(noLyrics = false) {
+      if (!this._overlay) return;
+      const centered = Boolean(noLyrics || (this._hasLyrics && this._lyricsHidden));
+      this._overlay.classList?.toggle?.("cd-lyr-centered", centered);
+      const toggleBtn = this._overlay.querySelector?.("#cd-lyr-toggle-text");
+      if (toggleBtn?.classList) {
+        toggleBtn.classList.toggle("show", Boolean(this._hasLyrics));
+        toggleBtn.classList.toggle("active", Boolean(this._hasLyrics && !this._lyricsHidden));
+      }
+    },
+
+    _appendSourceFooter(bodyEl, source) {
+      if (!bodyEl || !source || typeof document?.createElement !== "function") return;
+      const footer = document.createElement("div");
+      footer.className = "cd-lyr-source-footer";
+      footer.textContent = `Источник текста: ${source}`;
+      bodyEl.appendChild(footer);
+    },
+
     async _loadTrack(song) {
       const request = this._request = Symbol();
       this._stopSyllableRaf();
@@ -1075,7 +669,9 @@
       this._rawLrc = "";
       this._lines = [];
       this._isSyllable = false;
+      this._hasLyrics = false;
       this._activeIdx = -1;
+      this._syncLyricsLayout(false);
 
       const bgEl = this._overlay.querySelector("#cd-lyr-bg");
       const coverEl = this._overlay.querySelector("#cd-lyr-cover");
@@ -1100,6 +696,7 @@
       const applySyllable = (spicy) => {
         if (this._request !== request || this._trackId !== song.id) return;
         this._isSyllable = true;
+        this._hasLyrics = true;
         this._activeIdx = -1;
         this._lines = spicy.lines;
         this._rawLrc = spicy.lines.map((l) => {
@@ -1107,9 +704,11 @@
           const s = (l.time % 60).toFixed(2).padStart(5, "0");
           return `[${String(m).padStart(2, "0")}:${s}] ${l.text}`;
         }).join("\n");
-        if (metaEl) metaEl.textContent = `${spicy.source} · пословная синхронизация`;
+        if (metaEl) metaEl.textContent = "";
         this._updateOffsetUi();
         this._renderSyllableLines(bodyEl, spicy.lines);
+        this._appendSourceFooter(bodyEl, spicy.source || "Spicy Lyrics");
+        this._syncLyricsLayout(false);
         if (this._open) {
           this._animateSyllables(this._getSmoothPosition() + this._getOffset() + 0.08);
           this._startSyllableRaf();
@@ -1119,10 +718,11 @@
       const applyStandard = (data) => {
         if (this._request !== request || this._trackId !== song.id || this._isSyllable) return;
         if (data?.syncedLyrics) {
+          this._hasLyrics = true;
           this._rawLrc = data.syncedLyrics;
           this._lines = this._parseLrc(data.syncedLyrics);
           this._activeIdx = -1;
-          if (metaEl) metaEl.textContent = data.label || "LRCLIB";
+          if (metaEl) metaEl.textContent = "";
           this._updateOffsetUi();
           bodyEl.innerHTML = "";
           this._lines.forEach((line, idx) => {
@@ -1133,10 +733,13 @@
             div.addEventListener("click", () => this._CD.dz.seek(Math.max(0, line.time - this._getOffset())));
             bodyEl.appendChild(div);
           });
+          this._appendSourceFooter(bodyEl, data.label || "LRCLIB");
+          this._syncLyricsLayout(false);
           this._tick(false);
         } else if (data?.plainLyrics) {
+          this._hasLyrics = true;
           this._rawLrc = data.plainLyrics;
-          if (metaEl) metaEl.textContent = data.label || "";
+          if (metaEl) metaEl.textContent = "";
           this._updateOffsetUi();
           bodyEl.innerHTML = "";
           for (const row of data.plainLyrics.split(/\r?\n/)) {
@@ -1145,6 +748,8 @@
             div.textContent = row || "\u00A0";
             bodyEl.appendChild(div);
           }
+          this._appendSourceFooter(bodyEl, data.label || "LRCLIB");
+          this._syncLyricsLayout(false);
         }
       };
 
@@ -1190,125 +795,10 @@
         if (std?.syncedLyrics || std?.plainLyrics) {
           applyStandard(std);
         } else {
+          this._hasLyrics = false;
           this._updateOffsetUi();
           bodyEl.innerHTML = `<div class="cd-muted">Текст не найден</div>`;
-        }
-      }
-    },
-
-    _renderSyllableLines(bodyEl, lines) {
-      bodyEl.innerHTML = "";
-      lines.forEach((line, idx) => {
-        const div = document.createElement("div");
-        div.className = "cd-lyr-line syllable" + (line.opposite ? " duet" : "");
-        div.dataset.idx = String(idx);
-        const sylEls = [];
-        for (const word of line.words || []) {
-          const wSpan = document.createElement("span");
-          wSpan.className = "cd-lyr-word" + (word.spaceAfter ? " sp" : "");
-          for (const syl of word.syllables || []) {
-            const sSpan = document.createElement("span");
-            sSpan.className = "cd-lyr-syl";
-            sSpan.textContent = syl.text;
-            wSpan.appendChild(sSpan);
-            sylEls.push({ el: sSpan, start: syl.start, end: syl.end });
-          }
-          div.appendChild(wSpan);
-        }
-        line._sylEls = sylEls;
-        line._el = div;
-        div.addEventListener("click", () => this._CD.dz.seek(Math.max(0, line.time - this._getOffset())));
-        bodyEl.appendChild(div);
-      });
-    },
-
-    _getSmoothPosition() {
-      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-      if (!this._playing) return this._basePos;
-      const dt = Math.max(0, Math.min(0.6, (now - this._posStamp) / 1000));
-      return this._basePos + dt;
-    },
-
-    _startSyllableRaf() {
-      if (this._sylRaf || typeof requestAnimationFrame !== "function") return;
-      const step = () => {
-        if (!this._open || !this._isSyllable) {
-          this._sylRaf = 0;
-          return;
-        }
-        const effPos = this._getSmoothPosition() + this._getOffset() + 0.08;
-        this._animateSyllables(effPos);
-        this._sylRaf = requestAnimationFrame(step);
-      };
-      this._sylRaf = requestAnimationFrame(step);
-    },
-
-    _stopSyllableRaf() {
-      if (this._sylRaf && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(this._sylRaf);
-      }
-      this._sylRaf = 0;
-    },
-
-    _animateSyllables(effPos) {
-      if (!this._isSyllable || !this._lines.length) return;
-      let idx = -1;
-      for (let i = 0; i < this._lines.length; i++) {
-        if (effPos >= this._lines[i].time) idx = i;
-        else break;
-      }
-      if (idx !== this._activeIdx) {
-        const prevIdx = this._activeIdx;
-        this._activeIdx = idx;
-        for (let i = 0; i < this._lines.length; i++) {
-          const el = this._lines[i]._el;
-          if (!el) continue;
-          el.classList.toggle("active", i === idx);
-          el.classList.toggle("near", idx >= 0 && Math.abs(i - idx) === 1);
-        }
-        if (prevIdx >= 0 && this._lines[prevIdx]?._sylEls) {
-          for (const s of this._lines[prevIdx]._sylEls) {
-            s.el.style.removeProperty("--p");
-            s.el.style.removeProperty("--y");
-            s.el.style.removeProperty("--s");
-            s.el.style.removeProperty("--g");
-            s.el.style.removeProperty("--ga");
-          }
-        }
-        if (idx >= 0 && this._lines[idx]?._el) {
-          this._smoothScrollToLine(this._lines[idx]._el);
-        }
-      }
-      if (idx < 0) return;
-      const line = this._lines[idx];
-      for (const s of line._sylEls || []) {
-        const dur = Math.max(0.06, s.end - s.start);
-        if (effPos <= s.start) {
-          s.el.style.setProperty("--p", "0%");
-          s.el.style.setProperty("--y", "0px");
-          s.el.style.setProperty("--s", "1");
-          s.el.style.setProperty("--g", "0px");
-          s.el.style.setProperty("--ga", "0");
-        } else if (effPos >= s.end) {
-          s.el.style.setProperty("--p", "116%");
-          s.el.style.setProperty("--y", "-0.6px");
-          s.el.style.setProperty("--s", "1");
-          s.el.style.setProperty("--g", "4px");
-          s.el.style.setProperty("--ga", "0.14");
-        } else {
-          const p = (effPos - s.start) / dur;
-          // Bell-curve lift & bloom peaking while syllable is actively sung (Spicy Lyrics style)
-          const arc = Math.sin(p * Math.PI);
-          const emph = Math.min(1.6, 0.75 + dur * 0.9);
-          const lift = (-2.6 * arc * Math.min(1.25, emph)).toFixed(2);
-          const scale = (1 + 0.032 * arc * Math.min(1.2, emph)).toFixed(4);
-          const glowR = (10 * arc * emph).toFixed(1);
-          const glowA = (0.42 * arc * Math.min(1.3, emph)).toFixed(3);
-          s.el.style.setProperty("--p", `${(p * 116).toFixed(1)}%`);
-          s.el.style.setProperty("--y", `${lift}px`);
-          s.el.style.setProperty("--s", scale);
-          s.el.style.setProperty("--g", `${glowR}px`);
-          s.el.style.setProperty("--ga", glowA);
+          this._syncLyricsLayout(true);
         }
       }
     },
@@ -1330,84 +820,6 @@
       this._CD.setSetting("lyrics:fontSize", next);
       this._applyFontSize();
       this._CD.toast(`Размер шрифта: ${next} px`);
-    },
-
-    _closeFloatWin() {
-      try { this._floatWin?.close(); } catch {}
-      this._floatWin = null;
-    },
-
-    _toggleFloatWin() {
-      if (this._floatWin && !this._floatWin.closed) {
-        this._closeFloatWin();
-        return;
-      }
-      try {
-        const win = window.open("about:blank", "cd-lyrics-pip", "width=460,height=148,resizable=yes");
-        if (!win) return this._CD.toast("Не удалось открыть плавающее окно текста");
-        this._floatWin = win;
-        if (!win.document.head || !win.document.body) {
-          win.document.open();
-          win.document.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
-          win.document.close();
-        }
-        win.document.title = "Deezer · Текст";
-        const style = win.document.createElement("style");
-        style.textContent = `
-          * { box-sizing: border-box; margin: 0; padding: 0; }
-          html, body {
-            width: 100%; height: 100%; overflow: hidden;
-            background: rgba(16, 16, 22, 0.96); color: #f4f4f6;
-            font-family: 'Segoe UI', system-ui, sans-serif;
-            user-select: none; display: flex; flex-direction: column;
-            border: 1px solid rgba(255,255,255,0.1);
-          }
-          .bar {
-            height: 28px; flex-shrink: 0; display: flex; align-items: center;
-            justify-content: space-between; padding: 0 10px;
-            border-bottom: 1px solid rgba(255,255,255,0.07);
-            -webkit-app-region: drag; font-size: 11px; color: rgba(255,255,255,0.55);
-          }
-          .bar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 82%; }
-          .bar-close {
-            -webkit-app-region: no-drag; background: transparent; border: none;
-            color: rgba(255,255,255,0.7); width: 24px; height: 24px; border-radius: 6px;
-            cursor: pointer; font-size: 14px; line-height: 1;
-          }
-          .bar-close:hover { background: #e81123; color: #fff; }
-          .body {
-            flex: 1; display: flex; flex-direction: column; align-items: center;
-            justify-content: center; text-align: center; padding: 10px 18px; gap: 6px; cursor: pointer;
-          }
-          .cur { font-size: 19px; font-weight: 700; line-height: 1.25; color: #fff; text-shadow: 0 2px 16px rgba(162,56,255,0.45); }
-          .nxt { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.45); }
-        `;
-        win.document.head.appendChild(style);
-        win.document.body.innerHTML = `
-          <div class="bar"><span class="bar-title" id="fl-track">Deezer · Текст</span><button type="button" class="bar-close" id="fl-close">×</button></div>
-          <div class="body" id="fl-body" title="Клик — пауза / играть"><div class="cur" id="fl-cur">…</div><div class="nxt" id="fl-nxt"></div></div>
-        `;
-        win.document.getElementById("fl-close").addEventListener("click", () => this._closeFloatWin());
-        win.document.getElementById("fl-body").addEventListener("click", () => this._CD.dz.togglePlay());
-        const onClose = () => { this._floatWin = null; };
-        win.addEventListener("pagehide", onClose);
-        win.addEventListener("beforeunload", onClose);
-        this._tick(true);
-      } catch {
-        this._CD.toast("Не удалось открыть плавающее окно текста");
-      }
-    },
-
-    _syncFloatWin(song, idx) {
-      const win = this._floatWin;
-      if (!win || win.closed) return;
-      const doc = win.document;
-      const tr = doc.getElementById("fl-track");
-      const cur = doc.getElementById("fl-cur");
-      const nxt = doc.getElementById("fl-nxt");
-      if (tr && song) tr.textContent = `${song.artist ? song.artist + " — " : ""}${song.title || ""}`;
-      if (cur) cur.textContent = idx >= 0 && this._lines[idx] ? this._lines[idx].text : (this._lines.length ? "♪" : "Нет синхронного текста");
-      if (nxt) nxt.textContent = idx >= 0 && this._lines[idx + 1] ? this._lines[idx + 1].text : "";
     },
 
     _tick(force = false, state) {
@@ -1451,6 +863,7 @@
 
       if (!this._lines.length) return;
       if (this._isSyllable) {
+        if (!this._playing && this._sylRaf) this._stopSyllableRaf();
         this._animateSyllables(effPos);
         if (!this._sylRaf) this._startSyllableRaf();
         return;

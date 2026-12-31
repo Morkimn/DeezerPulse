@@ -210,9 +210,8 @@ export function createMetadataResolver({
       const cached = this.getCached(media);
       if (cached !== undefined) return cached;
 
-      if (inFlight.has(key)) {
-        return inFlight.get(key);
-      }
+      const pending = inFlight.get(key);
+      if (pending && !pending.signal?.aborted) return pending.promise;
 
       const promise = lookupTrackMetadata(media, { fetchImpl, timeoutMs, signal })
         .then((result) => {
@@ -221,11 +220,34 @@ export function createMetadataResolver({
         })
         .catch(() => null)
         .finally(() => {
-          inFlight.delete(key);
+          if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
         });
 
-      inFlight.set(key, promise);
+      inFlight.set(key, { promise, signal });
       return promise;
+    }
+  };
+}
+
+export function createMetadataLookup(resolver, onReady, graceMs) {
+  let active;
+  return {
+    get waitUntil() { return active?.waitUntil ?? 0; },
+    update(media, enabled) {
+      const playable = media?.status === "Playing" || media?.status === "Paused";
+      const key = enabled && playable ? trackCacheKey(media) : "";
+      if (key && key === active?.key) return;
+      active?.controller.abort();
+      active = null;
+      if (!key || resolver.getCached(media) !== undefined) return;
+
+      const controller = new AbortController();
+      const job = active = { key, controller, waitUntil: Date.now() + graceMs };
+      return resolver.resolve(media, { signal: controller.signal }).then(() => {
+        if (active !== job) return;
+        active = null;
+        onReady();
+      });
     }
   };
 }

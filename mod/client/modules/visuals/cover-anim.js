@@ -262,7 +262,7 @@
         const CD = this._CD;
         if (!CD || !this.active) return this._stopCoverAnim();
         const mode = CD.getSetting("visuals:bgMode", "cover");
-        const canvas = document.getElementById("cd-lyr-canvas");
+        let canvas = document.getElementById("cd-lyr-canvas");
         const bg = document.getElementById("cd-lyr-bg");
         if (mode === "cover" || !CD._lyricsOpen || document.hidden || !canvas || typeof requestAnimationFrame !== "function") {
           this._stopCoverAnim();
@@ -310,7 +310,15 @@
               canvas.height = targetH;
             }
 
-            if (curMode === "silk") {
+            if (this._bgCanvas === canvas && this._bgMode !== curMode) {
+              const fresh = canvas.cloneNode(false);
+              canvas.replaceWith(fresh);
+              canvas = fresh;
+              this._bgGl = this._bgProg = this._bgUniforms = null;
+            }
+            this._bgMode = curMode;
+            if (curMode === "silk" && !(this._bgFallback && this._bgCanvas === canvas)) {
+              this._bgFallback = false;
               const gl = this._initSilkGl(canvas);
               if (gl && this._bgProg && this._bgUniforms) {
                 gl.viewport(0, 0, canvas.width, canvas.height);
@@ -325,24 +333,15 @@
                 gl.uniform1f(this._bgUniforms.shadow, shadow);
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
               } else {
+                const fresh = canvas.cloneNode(false);
+                canvas.replaceWith(fresh);
+                canvas = this._bgCanvas = fresh;
+                this._bgFallback = true;
                 this._drawOrbs2d(canvas, this._bgTime, this._bgCurC1, this._bgCurC2, scale, sat, bright, shadow);
               }
             } else {
-              // Note: if canvas previously had WebGL context, replace canvas cleanly for 2D orbs
-              if (this._bgGl && this._bgCanvas === canvas) {
-                const fresh = document.createElement("canvas");
-                fresh.id = "cd-lyr-canvas";
-                fresh.className = "active";
-                fresh.width = targetW;
-                fresh.height = targetH;
-                canvas.replaceWith(fresh);
-                this._bgGl = null;
-                this._bgProg = null;
-                this._bgCanvas = fresh;
-                this._drawOrbs2d(fresh, this._bgTime, this._bgCurC1, this._bgCurC2, scale, sat, bright, shadow);
-              } else {
-                this._drawOrbs2d(canvas, this._bgTime, this._bgCurC1, this._bgCurC2, scale, sat, bright, shadow);
-              }
+              this._bgCanvas = canvas;
+              this._drawOrbs2d(canvas, this._bgTime, this._bgCurC1, this._bgCurC2, scale, sat, bright, shadow);
             }
           }
           this._bgRaf = requestAnimationFrame(loop);

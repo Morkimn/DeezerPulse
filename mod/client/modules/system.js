@@ -516,7 +516,7 @@
               <div class="cd-field-label">Режим разработчика (DevTools)</div>
               <div class="cd-muted">Открывает отдельное окно Chromium DevTools для отладки и CSS-правок</div>
             </div>
-            <button type="button" class="cd-btn secondary" id="cd-sys-devtools" ${!powerSt ? "disabled" : ""}>Открыть / закрыть</button>
+            <button type="button" class="cd-btn secondary" id="cd-sys-devtools" ${!window.__CD_BRIDGE__?.url ? "disabled" : ""}>Открыть / закрыть</button>
           </div>
         </div>
       `;

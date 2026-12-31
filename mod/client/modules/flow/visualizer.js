@@ -98,6 +98,12 @@
       [0.35, 0.32, 0.98]    // Electric indigo
     ];
 
+    const FLOW_PLUS_PALETTE = [
+      [0.95, 0.26, 0.62],   // Vibrant rose-pink
+      [1.0, 0.48, 0.24],    // Warm coral-orange
+      [0.58, 0.22, 1.0]     // Deep electric violet
+    ];
+
     const MOOD_PALETTES = {
       energetic: [[1.0, 0.35, 0.12], [1.0, 0.62, 0.05], [0.95, 0.16, 0.42]],
       cheerful: [[0.64, 0.90, 0.21], [0.15, 0.78, 0.38], [0.98, 0.80, 0.12]],
@@ -137,7 +143,13 @@
       _vizMid: 0,
       _vizHigh: 0,
 
-      _resolveTargetPalette() {
+      _pulseVisualizer() {
+        this._vizBass = Math.max(this._vizBass || 0, 0.85);
+        this._vizMid = Math.max(this._vizMid || 0, 0.72);
+        this._vizHigh = Math.max(this._vizHigh || 0, 0.9);
+      },
+
+      _resolveTargetPalette(song) {
         const CD = this._CD;
         const mode = this.getMode?.() || "flow";
         if (mode === "flow") {
@@ -155,27 +167,29 @@
         const palMode = CD?.getSetting("flow:paletteMode", "deezer");
         if (palMode === "cover") {
           const visuals = CD?.modules?.get("visuals");
-          const song = CD?.dz?.state?.()?.song;
           if (song) visuals?.ensureCoverPalette?.(song);
           const pair = visuals?.getCoverPalette?.();
           if (Array.isArray(pair) && pair.length === 2) {
             return [pair[0], pair[1], deriveThirdColor(pair[0], pair[1])];
           }
         }
-        return DEEZER_PALETTE;
+        return mode === "flow_plus" ? FLOW_PLUS_PALETTE : DEEZER_PALETTE;
       },
 
       _initFlowGl(canvas) {
-        if (this._vizGl && this._vizCanvas === canvas) return this._vizGl;
+        if (this._vizCanvas === canvas) return this._vizGl;
         this._vizCanvas = canvas;
         this._vizGl = null;
         this._vizProg = null;
+        let gl, prog, buf;
+        const shaders = [];
         try {
-          const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, preserveDrawingBuffer: false });
+          gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, preserveDrawingBuffer: false });
           if (!gl) return null;
           gl.clearColor(0, 0, 0, 0);
           const compile = (type, src) => {
             const sh = gl.createShader(type);
+            shaders.push(sh);
             gl.shaderSource(sh, src);
             gl.compileShader(sh);
             if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return null;
@@ -184,19 +198,17 @@
           const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
           const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
           if (!vs || !fs) return null;
-          const prog = gl.createProgram();
+          prog = gl.createProgram();
           gl.attachShader(prog, vs);
           gl.attachShader(prog, fs);
           gl.linkProgram(prog);
           if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
-          const buf = gl.createBuffer();
+          buf = gl.createBuffer();
           gl.bindBuffer(gl.ARRAY_BUFFER, buf);
           gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
           const loc = gl.getAttribLocation(prog, "a_pos");
           gl.enableVertexAttribArray(loc);
           gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-          this._vizGl = gl;
-          this._vizProg = prog;
           this._vizUniforms = {
             time: gl.getUniformLocation(prog, "u_time"),
             res: gl.getUniformLocation(prog, "u_res"),
@@ -207,9 +219,24 @@
             mid: gl.getUniformLocation(prog, "u_mid"),
             high: gl.getUniformLocation(prog, "u_high")
           };
+          this._vizGl = gl;
+          this._vizProg = prog;
+          this._vizBuffer = buf;
           return gl;
         } catch {
           return null;
+        } finally {
+          for (const shader of shaders) gl.deleteShader?.(shader);
+          if (gl && !this._vizGl) {
+            if (buf) gl.deleteBuffer?.(buf);
+            if (prog) gl.deleteProgram?.(prog);
+            // A canvas with a WebGL context cannot also provide a 2D context.
+            const fresh = canvas.cloneNode(false);
+            this._vizObserver?.unobserve(canvas);
+            canvas.replaceWith(fresh);
+            this._vizCanvas = fresh;
+            this._vizObserver?.observe(fresh);
+          }
         }
       },
 
@@ -250,6 +277,9 @@
         this._vizRaf = 0;
         this._vizObserver?.disconnect?.();
         this._vizObserver = null;
+        if (this._vizBuffer) this._vizGl?.deleteBuffer(this._vizBuffer);
+        if (this._vizProg) this._vizGl?.deleteProgram(this._vizProg);
+        this._vizBuffer = this._vizUniforms = null;
         this._vizGl = null;
         this._vizProg = null;
         this._vizCanvas = null;
@@ -257,7 +287,7 @@
 
       _startVisualizer() {
         if (!this.active || !this._isOpen || typeof requestAnimationFrame !== "function") return;
-        const canvas = this._pageEl?.querySelector("#cd-flow-canvas");
+        let canvas = this._pageEl?.querySelector("#cd-flow-canvas");
         if (!canvas) return;
 
         // Smart power saving: pause rendering when scrolled out of view
@@ -266,10 +296,7 @@
           this._vizObserver = new IntersectionObserver(
             (entries) => {
               this._vizInView = entries.some((e) => e.isIntersecting);
-              if (this._vizInView && this._isOpen && !this._vizRaf) {
-                this._vizLastFrame = typeof performance !== "undefined" ? performance.now() : Date.now();
-                this._vizRaf = requestAnimationFrame(loop);
-              }
+              this._onVizVisibility?.();
             },
             { threshold: 0.02 }
           );
@@ -284,13 +311,14 @@
             this._stopVisualizer();
             return;
           }
-          if (document.hidden || !this._vizInView) {
+          if (document.hidden || this._CD._lyricsOpen || !this._vizInView) {
             this._vizRaf = 0;
             return;
           }
 
           const CD = this._CD;
-          const playing = Boolean(CD.dz.state()?.playing);
+          const state = CD._lastState;
+          const playing = Boolean(state?.playing);
           const eco = CD.getSetting("system:eco", true) !== false;
           const targetFps = playing ? (eco ? 45 : 60) : 24;
           const minStep = 1000 / targetFps;
@@ -324,7 +352,7 @@
             this._vizHigh += (tgtHigh - this._vizHigh) * rel;
 
             // Smooth color transition
-            const [tc1, tc2, tc3] = this._resolveTargetPalette();
+            const [tc1, tc2, tc3] = this._resolveTargetPalette(state?.song);
             const cLerp = Math.min(1, dt * 2.6);
             for (let i = 0; i < 3; i++) {
               this._vizC1[i] += (tc1[i] - this._vizC1[i]) * cLerp;
@@ -342,6 +370,7 @@
             }
 
             const gl = this._initFlowGl(canvas);
+            canvas = this._vizCanvas;
             if (gl && this._vizProg && this._vizUniforms) {
               gl.viewport(0, 0, canvas.width, canvas.height);
               gl.clear(gl.COLOR_BUFFER_BIT);
@@ -365,12 +394,16 @@
 
         if (this._onVizVisibility) document.removeEventListener?.("visibilitychange", this._onVizVisibility);
         this._onVizVisibility = () => {
-          if (!document.hidden && this._vizInView && this._isOpen && !this._vizRaf) {
+          if (document.hidden || this._CD._lyricsOpen || !this._vizInView) {
+            if (this._vizRaf) cancelAnimationFrame(this._vizRaf);
+            this._vizRaf = 0;
+          } else if (this.active && this._isOpen && !this._vizRaf) {
+            this._vizLastFrame = typeof performance !== "undefined" ? performance.now() : Date.now();
             this._vizRaf = requestAnimationFrame(loop);
           }
         };
         document.addEventListener?.("visibilitychange", this._onVizVisibility);
-        this._vizRaf = requestAnimationFrame(loop);
+        this._onVizVisibility();
       }
     });
   })();

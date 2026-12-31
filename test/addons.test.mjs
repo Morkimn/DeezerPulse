@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import test from "node:test";
 import { discordText, formatDuration, sameActivity, toActivity } from "../discord-rpc/activity.mjs";
 import { injectModule, removeModule } from "../discord-rpc/bd-module.mjs";
 import { loadConfig, sanitizeConfig, saveConfig } from "../discord-rpc/config.mjs";
-import { createMetadataResolver, pickBestTrack } from "../discord-rpc/deezer-api.mjs";
+import { createMetadataLookup, createMetadataResolver, pickBestTrack } from "../discord-rpc/deezer-api.mjs";
 import { encode, openIpc } from "../discord-rpc/ipc.mjs";
 import { loadTranslations, localize } from "../ru-locale/locale.mjs";
 
@@ -152,6 +153,43 @@ test("Deezer API metadata resolver picks best track and caches results", async (
   assert.deepEqual(resolver.getCached(media), first);
 });
 
+test("disabled RPC cancels pending metadata and restarting the same song ignores stale results", async () => {
+  const requests = [];
+  let ready = 0;
+  const resolver = createMetadataResolver({
+    fetchImpl: (_, { signal }) => {
+      const request = Promise.withResolvers();
+      requests.push({ ...request, signal });
+      return request.promise;
+    }
+  });
+  const lookup = createMetadataLookup(resolver, () => ready++, 350);
+  const song = { title: "Test", artist: "A", status: "Playing" };
+  lookup.update(song, false);
+  assert.equal(requests.length, 0);
+  const first = lookup.update(song, true);
+  lookup.update(song, false);
+  assert.ok(requests[0].signal.aborted);
+  assert.equal(lookup.waitUntil, 0);
+  const second = lookup.update(song, true);
+  requests[0].resolve({ ok: false });
+  await first;
+  assert.ok(lookup.waitUntil > 0);
+  assert.equal(ready, 0);
+  const duplicate = resolver.resolve(song);
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ ok: false });
+  await Promise.all([second, duplicate]);
+  assert.equal(ready, 1);
+  assert.equal(lookup.waitUntil, 0);
+  const next = lookup.update({ ...song, title: "B" }, true);
+  lookup.update(song, true);
+  assert.ok(requests[2].signal.aborted);
+  requests[2].resolve({ ok: false });
+  await next;
+  assert.equal(ready, 1);
+});
+
 test("RPC metadata failures expire without flooding the provider", async () => {
   let time = 0, calls = 0;
   const resolver = createMetadataResolver({
@@ -212,8 +250,25 @@ test("IPC parses split frames, answers ping, publishes and clears activity", { t
   }
 });
 
-test("config sanitizes values and round-trips through disk", async () => {
+test("concurrent RPC settings survive restart and failed saves preserve the original", async t => {
   const file = join(tmpdir(), `bd-rpc-config-${randomUUID()}.json`);
+  t.after(() => rm(file, { force: true }));
+  const appId = "123456789012345678";
+  await saveConfig({ appId }, file);
+  await Promise.all([saveConfig({ enabled: false }, file), saveConfig({ locale: "en" }, file)]);
+  assert.deepEqual(await loadConfig(file), sanitizeConfig({ appId, enabled: false, locale: "en" }));
+  for (const broken of ['{"appId":"123456789012345678",}', "null", "[]"]) {
+    await writeFile(file, broken);
+    await assert.rejects(saveConfig({ locale: "ru" }, file));
+    assert.equal(await readFile(file, "utf8"), broken);
+  }
+  await writeFile(file, "{}");
+  assert.equal((await saveConfig({ appId }, file)).appId, appId);
+});
+
+test("config sanitizes values and round-trips through disk", async t => {
+  const file = join(tmpdir(), `bd-rpc-config-${randomUUID()}.json`);
+  t.after(() => rm(file, { force: true }));
   const saved = await saveConfig({ appId: "123456789012345678", statusDisplay: "track", pauseTimeout: 300 }, file);
   assert.equal(saved.appId, "123456789012345678");
   assert.equal(saved.statusDisplay, "track");

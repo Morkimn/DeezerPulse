@@ -46,7 +46,7 @@
       this._onKey = (e) => {
         if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyP") {
           e.preventDefault();
-          this.toggle();
+          if (!e.repeat) this.toggle();
         }
       };
       document.addEventListener("keydown", this._onKey);
@@ -764,6 +764,7 @@
           this._setVol(base + (ev.deltaY < 0 ? 0.05 : -0.05));
         }, { passive: false });
 
+        win.addEventListener("keydown", this._onKey);
         win.addEventListener("keydown", (ev) => {
           if (ev.code === "Space") {
             ev.preventDefault();

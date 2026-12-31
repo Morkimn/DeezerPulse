@@ -53,16 +53,11 @@
       { id: "you_and_me", label: "Любовь", grad: "linear-gradient(135deg, #fb7185 0%, #e11d48 100%)", query: "romantic love acoustic" }
     ];
 
-    const NATIVE_GENRES = [
+    const DEFAULT_NATIVE_GENRES = [
       { id: "132", label: "Поп" },
       { id: "152", label: "Рок" },
       { id: "116", label: "Рэп / Хип-хоп" },
-      { id: "106", label: "Электроника" },
-      { id: "85", label: "Инди / Альтернатива" },
-      { id: "165", label: "R&B" },
-      { id: "464", label: "Метал" },
-      { id: "129", label: "Джаз" },
-      { id: "98", label: "Классика" }
+      { id: "106", label: "Электроника" }
     ];
 
     const LABEL_MAP = {
@@ -71,15 +66,54 @@
       mood: Object.fromEntries(MOODS.map((x) => [x.id, x.label])),
       language: Object.fromEntries(LANGUAGES.map((x) => [x.id, x.label])),
       nativeMood: Object.fromEntries(NATIVE_MOODS.map((x) => [x.id, x.label])),
-      nativeGenre: Object.fromEntries(NATIVE_GENRES.map((x) => [x.id, x.label]))
+      nativeGenre: Object.fromEntries(DEFAULT_NATIVE_GENRES.map((x) => [x.id, x.label]))
     };
 
     Object.assign(mod, {
       _modalEl: null,
       _onModalKey: null,
+      _deezerGenresCache: null,
+
+      getCustomNativeGenres() {
+        const raw = this._CD?.getSetting("flow:customGenres", []);
+        if (!Array.isArray(raw)) return [];
+        const defIds = new Set(DEFAULT_NATIVE_GENRES.map((g) => g.id));
+        const seen = new Set();
+        const out = [];
+        for (const item of raw) {
+          const id = String(item?.id || "");
+          const label = String(item?.label || "").trim();
+          if (!/^\d+$/.test(id) || !label || defIds.has(id) || seen.has(id)) continue;
+          seen.add(id);
+          out.push({ id, label });
+        }
+        return out;
+      },
+
+      setCustomNativeGenres(list) {
+        const defIds = new Set(DEFAULT_NATIVE_GENRES.map((g) => g.id));
+        const seen = new Set();
+        const clean = [];
+        for (const item of list || []) {
+          const id = String(item?.id || "");
+          const label = String(item?.label || "").trim();
+          if (!/^\d+$/.test(id) || !label || defIds.has(id) || seen.has(id)) continue;
+          seen.add(id);
+          clean.push({ id, label });
+        }
+        this._CD?.setSetting("flow:customGenres", clean);
+        return clean;
+      },
+
+      getAllNativeGenres() {
+        return [...DEFAULT_NATIVE_GENRES, ...this.getCustomNativeGenres()];
+      },
 
       _getFilterLabelMap() {
-        return LABEL_MAP;
+        return {
+          ...LABEL_MAP,
+          nativeGenre: Object.fromEntries(this.getAllNativeGenres().map((x) => [x.id, x.label]))
+        };
       },
 
       _getNativeMoodMeta(id) {
@@ -87,7 +121,19 @@
       },
 
       _getNativeGenreMeta(id) {
-        return NATIVE_GENRES.find((g) => g.id === String(id)) || null;
+        return this.getAllNativeGenres().find((g) => g.id === String(id)) || null;
+      },
+
+      async _fetchAllDeezerGenres() {
+        if (Array.isArray(this._deezerGenresCache) && this._deezerGenresCache.length) {
+          return this._deezerGenresCache;
+        }
+        const res = await this._CD?.net?.json?.("https://api.deezer.com/genre").catch(() => null);
+        const list = (res?.data || [])
+          .filter((g) => g && Number(g.id) > 0 && g.name)
+          .map((g) => ({ id: String(g.id), label: String(g.name).trim() }));
+        if (list.length) this._deezerGenresCache = list;
+        return list;
       },
 
       _closeCustomize() {
@@ -138,8 +184,10 @@
             ${paletteRowHtml}
 
             <div class="cd-flow-sec-label">По жанру</div>
-            <div class="cd-flow-chip-row" data-sec="genre">
-              ${NATIVE_GENRES.map((g) => `<button type="button" class="cd-flow-chip" data-val="${g.id}">${g.label}</button>`).join("")}
+            <div class="cd-flow-chip-row" id="cd-flow-genre-row" data-sec="genre"></div>
+            <div class="cd-flow-genre-picker" id="cd-flow-genre-picker" style="display:none">
+              <input type="text" class="cd-flow-genre-search" id="cd-flow-genre-search" placeholder="Поиск жанра Deezer...">
+              <div class="cd-flow-genre-results" id="cd-flow-genre-results"></div>
             </div>
           `
           : `
@@ -227,7 +275,7 @@
           else reco?.setFlowFilters?.(draft);
         };
 
-        backdrop.querySelectorAll("[data-sec]").forEach((group) => {
+        const bindSectionButtons = (group) => {
           const sec = group.dataset.sec;
           group.querySelectorAll("[data-val]").forEach((btn) => {
             btn.addEventListener("click", () => {
@@ -241,7 +289,93 @@
               syncSelections();
             });
           });
+        };
+
+        const renderNativeGenreRow = () => {
+          const row = backdrop.querySelector("#cd-flow-genre-row");
+          if (!row) return;
+          const defIds = new Set(DEFAULT_NATIVE_GENRES.map((g) => g.id));
+          const allGenres = this.getAllNativeGenres();
+          row.innerHTML = allGenres.map((g) => {
+            const isCustom = !defIds.has(g.id);
+            return `<button type="button" class="cd-flow-chip" data-val="${CD.esc(g.id)}">${CD.esc(g.label)}${isCustom ? `<span class="cd-flow-chip-rm" data-rm="${CD.esc(g.id)}" title="Убрать жанр">×</span>` : ""}</button>`;
+          }).join("") + `<button type="button" class="cd-flow-chip cd-flow-chip-add" id="cd-flow-add-genre" title="Добавить жанр">+</button>`;
+
+          bindSectionButtons(row);
+
+          row.querySelectorAll("[data-rm]").forEach((rm) => {
+            rm.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const rmId = rm.dataset.rm;
+              const next = this.getCustomNativeGenres().filter((g) => g.id !== rmId);
+              this.setCustomNativeGenres(next);
+              if (draft.genre === rmId) {
+                draft.genre = null;
+                saveDraft();
+              }
+              renderNativeGenreRow();
+              renderGenreSearchResults();
+            });
+          });
+
+          row.querySelector("#cd-flow-add-genre")?.addEventListener("click", async () => {
+            const picker = backdrop.querySelector("#cd-flow-genre-picker");
+            if (!picker) return;
+            const opening = picker.style.display === "none";
+            picker.style.display = opening ? "flex" : "none";
+            if (opening) {
+              const input = backdrop.querySelector("#cd-flow-genre-search");
+              const resBox = backdrop.querySelector("#cd-flow-genre-results");
+              if (resBox && !this._deezerGenresCache?.length) {
+                resBox.innerHTML = `<span class="cd-flow-muted" style="font-size:12px">Загрузка жанров Deezer…</span>`;
+              }
+              await this._fetchAllDeezerGenres();
+              renderGenreSearchResults();
+              input?.focus?.();
+            }
+          });
+
+          syncSelections();
+        };
+
+        const renderGenreSearchResults = () => {
+          const resBox = backdrop.querySelector("#cd-flow-genre-results");
+          const input = backdrop.querySelector("#cd-flow-genre-search");
+          if (!resBox) return;
+          const q = (input?.value || "").trim().toLowerCase();
+          const existingIds = new Set(this.getAllNativeGenres().map((g) => g.id));
+          const all = (this._deezerGenresCache || []).filter((g) => !existingIds.has(g.id));
+          const filtered = q ? all.filter((g) => g.label.toLowerCase().includes(q)) : all;
+          if (!filtered.length) {
+            resBox.innerHTML = `<span class="cd-flow-muted" style="font-size:12px">${all.length ? "Ничего не найдено" : "Все жанры уже добавлены"}</span>`;
+            return;
+          }
+          resBox.innerHTML = filtered.slice(0, 36).map((g) =>
+            `<button type="button" class="cd-flow-chip" data-add-id="${CD.esc(g.id)}" data-add-label="${CD.esc(g.label)}">${CD.esc(g.label)}</button>`
+          ).join("");
+          resBox.querySelectorAll("[data-add-id]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const added = { id: btn.dataset.addId, label: btn.dataset.addLabel };
+              this.setCustomNativeGenres([...this.getCustomNativeGenres(), added]);
+              draft.genre = added.id;
+              draft.mood = null;
+              saveDraft();
+              const picker = backdrop.querySelector("#cd-flow-genre-picker");
+              if (picker) picker.style.display = "none";
+              if (input) input.value = "";
+              renderNativeGenreRow();
+            });
+          });
+        };
+
+        backdrop.querySelectorAll("[data-sec]").forEach((group) => {
+          if (isNative && group.id === "cd-flow-genre-row") return;
+          bindSectionButtons(group);
         });
+        if (isNative) {
+          renderNativeGenreRow();
+          backdrop.querySelector("#cd-flow-genre-search")?.addEventListener("input", () => renderGenreSearchResults());
+        }
 
         backdrop.querySelectorAll(".cd-flow-pal-opt").forEach((btn) => {
           btn.addEventListener("click", () => {

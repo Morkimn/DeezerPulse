@@ -193,7 +193,9 @@ async function main() {
     const existing = await fileExists(BUNDLE_PATH);
     const built = await buildBundle();
     try {
-      await writePatchedAsar(asarPath, asar, cleanSource + hook);
+      if (mainSource !== cleanSource + hook) {
+        await writePatchedAsar(asarPath, asar, cleanSource + hook);
+      }
     } catch (error) {
       if (!built.changed) throw error;
       if (existing) await publish(BUNDLE_PATH, await readFile(BUNDLE_PATH + ".previous", "utf8"), false);

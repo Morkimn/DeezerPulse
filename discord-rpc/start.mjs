@@ -9,7 +9,7 @@ import { STATUS_DISPLAY_TYPES, formatDuration, sameActivity, toActivity } from "
 import { disableAutostart, enableAutostart, isAutostartEnabled, startDetached } from "./autostart.mjs";
 import { installBetterDeezerModule, uninstallBetterDeezerModule } from "./bd-module.mjs";
 import { getConfigPath, loadConfig, saveConfig } from "./config.mjs";
-import { createMetadataResolver, trackCacheKey } from "./deezer-api.mjs";
+import { createMetadataLookup, createMetadataResolver, trackCacheKey } from "./deezer-api.mjs";
 
 const READER_STALE_MS = 9000;
 const MIN_UPDATE_INTERVAL_MS = 1000;
@@ -349,9 +349,11 @@ async function main() {
   let reportedDiscordUnavailable = false;
   let pausedSince = null;
   let pausedTrackKey = "";
-  let activeLookupKey = "";
-  let activeLookupAbort = null;
-  let metadataWaitUntil = 0;
+  const metadata = createMetadataLookup(resolver, () => {
+    if (exitRequested) return;
+    pushTrayState();
+    scheduleSync(0);
+  }, METADATA_GRACE_MS);
   let autostartCached = await isAutostartEnabled();
 
   let syncing = false;
@@ -423,10 +425,13 @@ async function main() {
     }
     if (Number.isFinite(Number(patch?.reconnectSec)) && Number(patch.reconnectSec) >= 0 && Number(patch.reconnectSec) <= 3600) {
       nextPatch.reconnectSec = Math.round(Number(patch.reconnectSec));
-      if (nextPatch.reconnectSec > 0) nextConnectAt = 0;
     }
+    await saveConfig(nextPatch);
+    if (nextPatch.reconnectSec > 0) nextConnectAt = 0;
     Object.assign(runtimeConfig, nextPatch);
-    await saveConfig(nextPatch).catch(() => {});
+    if (nextPatch.enabled !== undefined) {
+      metadata.update(latestMedia, runtimeConfig.enabled && Date.now() - lastRead <= READER_STALE_MS);
+    }
     pushTrayState();
     scheduleSync(0);
     return buildStatusSnapshot();
@@ -465,10 +470,15 @@ async function main() {
       }
       if (cmd.action === "quit") {
         requestExit();
-      } else if (cmd.action === "toggleEnabled") {
-        await applyConfigPatch({ enabled: !runtimeConfig.enabled });
-      } else if (cmd.action === "setStatusDisplay" && Object.hasOwn(STATUS_DISPLAY_TYPES, cmd.value)) {
-        await applyConfigPatch({ statusDisplay: cmd.value });
+      } else if (cmd.action === "toggleEnabled" ||
+          (cmd.action === "setStatusDisplay" && Object.hasOwn(STATUS_DISPLAY_TYPES, cmd.value))) {
+        try {
+          await applyConfigPatch(cmd.action === "toggleEnabled"
+            ? { enabled: !runtimeConfig.enabled } : { statusDisplay: cmd.value });
+        } catch (error) {
+          lastError = "Не удалось сохранить настройки Discord RPC: " + error.message;
+          pushTrayState();
+        }
       } else if (cmd.action === "toggleAutostart") {
         try {
           if (autostartCached) {
@@ -544,31 +554,6 @@ async function main() {
     });
   }
 
-  function startMetadataLookup(media) {
-    const key = trackCacheKey(media);
-    if (!key) return;
-    if (resolver.getCached(media) !== undefined) return;
-    if (activeLookupKey === key) return;
-
-    activeLookupAbort?.abort();
-    const controller = new AbortController();
-    activeLookupKey = key;
-    activeLookupAbort = controller;
-    metadataWaitUntil = Date.now() + METADATA_GRACE_MS;
-
-    void resolver.resolve(media, { signal: controller.signal }).then(() => {
-      if (activeLookupKey === key) {
-        activeLookupKey = "";
-        activeLookupAbort = null;
-      }
-      metadataWaitUntil = 0;
-      if (!exitRequested && trackCacheKey(latestMedia) === key) {
-        pushTrayState();
-        scheduleSync(0);
-      }
-    });
-  }
-
   async function runSync() {
     if (syncing || exitRequested) {
       syncQueued = true;
@@ -586,8 +571,8 @@ async function main() {
           pushTrayState();
         }
 
-        if (runtimeConfig.enabled && metadataWaitUntil > now && latestMedia && resolver.getCached(latestMedia) === undefined) {
-          scheduleSync(metadataWaitUntil - now);
+        if (runtimeConfig.enabled && metadata.waitUntil > now && latestMedia && resolver.getCached(latestMedia) === undefined) {
+          scheduleSync(metadata.waitUntil - now);
           break;
         }
 
@@ -691,11 +676,7 @@ async function main() {
       pauseTimer = clearTimer(pauseTimer);
     }
 
-    if ((media.status === "Playing" || media.status === "Paused") && media.title) {
-      startMetadataLookup(media);
-    } else {
-      metadataWaitUntil = 0;
-    }
+    metadata.update(media, runtimeConfig.enabled);
 
     pushTrayState();
     scheduleSync(0);
@@ -714,7 +695,7 @@ async function main() {
     syncTimer = clearTimer(syncTimer);
     staleTimer = clearTimer(staleTimer);
     pauseTimer = clearTimer(pauseTimer);
-    activeLookupAbort?.abort();
+    metadata.update(null, false);
     controlServer?.close();
     if (trayProcess) {
       trayProcess.stdin?.end();

@@ -2,7 +2,9 @@
 
 Lightweight modular client mod and Discord Rich Presence daemon for the official Deezer Desktop application on Windows.
 
-Plain JavaScript injection without replacing `app.asar` with prebuilt binaries or obfuscated bundles. All settings and optional listening history are stored locally.
+DeezerPulse builds a JavaScript bundle from source and adds a loader to Deezer's `app.asar`. Settings and the optional listening log are stored locally. Keep the installation folder in place because Deezer loads the bundle from it at startup.
+
+See the [2.6.0 changelog](CHANGELOG.md#260) for the latest changes.
 
 ## Features
 
@@ -11,15 +13,17 @@ Plain JavaScript injection without replacing `app.asar` with prebuilt binaries o
   - 10-band Web Audio graphic equalizer with presets, live frequency response curve, and quick controls inside the audio quality popup.
   - Equal-power crossfade, loudness normalization (`GAIN` / LUFS), and a live codec badge (`FLAC`, `MP3 320`, `MP3 128`) in the player bar.
 - **Lyrics & mini-player**
-  - Fullscreen lyrics overlay powered by LRCLIB (exact or extended search) with Deezer fallback, per-track timing offset (`±0.5s`), and 7-day local cache.
+  - Fullscreen lyrics with LRCLIB and Deezer source preferences, optional syllable highlighting, per-track timing adjustments in 0.5-second steps, and a seven-day local cache.
   - Compact frameless mini-player window with live synced lyric line and always-on-top pin toggle.
 - **UI & navigation**
-  - Native-looking settings panel accessible from the titlebar gear icon, the profile menu, or `Alt+M`, automatically matching light and dark themes.
+  - Settings panel accessible from the titlebar gear icon or the profile menu, automatically matching light and dark themes.
   - Adaptive Windows titlebar synced to the active background color, with Windows 11 maximized bounds handling.
   - Configurable sidebar visibility, compact layout tweaks, AMOLED Black / Graphite Studio dark presets, and custom CSS.
   - Symmetric Like/Dislike buttons in the transport bar, playlist sorting, duplicate finder, saved queues, and sleep timer.
 - **Recommendations & stats**
-  - Optional local listening log (IndexedDB), personal mix generator ("My Wave") with artist diversity limits and snooze/block controls, and daily/monthly listening stats.
+  - **Flow** uses Deezer radio, mood and genre filters. Search the genre picker to add genres alongside the four defaults.
+  - **Flow+** builds personal mixes from listening history and artist preferences. The Flow page also shows recent tracks, artist mixes and the queue.
+  - Optional local listening log (IndexedDB), artist diversity limits, snooze and block controls, and daily/monthly listening stats.
 - **Discord Rich Presence**
   - Background Windows SMTC daemon with start/stop/restart controls, auto-start with Deezer, customizable display modes, buttons, pause timeout, and status diagnostics.
 - **System & plugins**
@@ -35,7 +39,7 @@ Download **`DeezerPulse-Installer.bat`** from the [latest GitHub Release](https:
 
 ### Option 2: Manual install
 
-Requires **Node.js 22+** (`winget install OpenJS.NodeJS.LTS`) and **Deezer Desktop**.
+Requires **Git**, **Node.js 22+** (`winget install OpenJS.NodeJS.LTS`) and **Deezer Desktop**. Finish playback before installing. The patcher closes running Deezer processes.
 
 ```powershell
 git clone https://github.com/Morkimn/DeezerPulse.git
@@ -43,11 +47,13 @@ cd DeezerPulse
 .\install.ps1
 ```
 
-Open settings via the titlebar gear button, the profile menu (**Настройки мода**), or `Alt+M`.
+Start Deezer again and open settings via the titlebar gear button or the profile menu (**Настройки мода**). If the `Alt+M` shortcut does not respond, use the gear button. Check the **Updates** tab to see the installed version.
 
 ## Update & Uninstall
 
 The **Updates** tab checks `origin/main` on startup and every 10 minutes in the background. When a new revision is available, DeezerPulse pulls changes, rebuilds the bundle, reloads or restarts automatically, and displays a notification with the installed version. Auto-updates can be toggled on or off directly from the **Updates** tab.
+
+The updater requires a clean working tree for tracked files on `main`. It stops if local commits are missing from `origin/main`. Check `git status -sb` and review any local work before updating. The restore button rolls back the previous client bundle and disables automatic updates. It leaves the Git checkout and Electron loader in place.
 
 Manual update:
 
@@ -55,17 +61,17 @@ Manual update:
 .\install.ps1 -Update
 ```
 
-Uninstall directly from the **Updates** tab (**Удалить мод**), or via CLI to strip the hook and restore clean `app.asar`:
+Uninstall from the **Updates** tab (**Удалить мод**) or use the following command to remove the loader from the current archive.
 
 ```powershell
 .\install.ps1 -Uninstall
 ```
 
-## Security & Isolation
+## Data and network access
 
-- Does not touch cookies, auth headers, or ARL tokens (`credentials: "omit"` on external requests).
-- Built-in JSON fetch helper is restricted to `api.deezer.com`, `lrclib.net`, `listenbrainz.org`, and `127.0.0.1`.
-- Local Electron bridge requires a random per-session token (`X-CD-Token`) and only accepts requests from `deezer.com`.
+- Native Flow and optional history sync use the signed-in Deezer session. Sync imports recent listening history and liked tracks into the local log.
+- The shared JSON helper checks an allowed host list and omits credentials. Lyrics providers may receive track titles, artists and identifiers. Optional Spotify and Spicy Lyrics integrations use their own authorization headers.
+- The Electron bridge checks a per-session token (`X-CD-Token`). The separate Discord RPC service reads Windows media sessions and can look up track metadata through Deezer. Disable RPC to stop those lookups.
 - A clean backup of `app.asar` is saved as `app.asar.cd-backup` on first install.
 
 ## Development
@@ -77,3 +83,17 @@ npm.cmd run mod -- build                  # rebuild bundle (then Ctrl+R in Deeze
 npm.cmd run mod -- create-plugin my-mod   # scaffold a local plugin in mod/plugins/
 npm.cmd run rpc -- setup --app-id "<ID>"  # configure Discord App ID for RPC
 ```
+
+### Client layout
+
+The [builder](mod/build.mjs) loads each entry file followed by the JavaScript files in its matching directory in alphabetical order. All built-in modules load before startup. Include these directories when copying sources or preparing a release.
+
+| Entry | Submodules |
+| --- | --- |
+| [Core](mod/client/core.js) | [Settings panel and styles](mod/client/core/) |
+| [Flow](mod/client/modules/flow.js) | [Playback, history, artists, customization, visualizer and styles](mod/client/modules/flow/) |
+| [Lyrics](mod/client/modules/lyrics.js) | [Karaoke, providers, floating window and styles](mod/client/modules/lyrics/) |
+| [Recommendations](mod/client/modules/reco.js) | [Mix generation and history](mod/client/modules/reco/) |
+| [Appearance](mod/client/modules/visuals.js) | [Home layout, drag controls and cover animation](mod/client/modules/visuals/) |
+
+Use `npm.cmd run build` for client-only changes. Run `.\install.ps1` and restart Deezer when the loader changes. A local build records the current Git commit even if the working tree has uncommitted changes.

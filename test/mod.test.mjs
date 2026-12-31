@@ -62,6 +62,32 @@ test("ASAR patcher roundtrip: inject hook, verify SHA-256 integrity, and strip c
   assert.equal(stripped.source, originalMain);
 });
 
+test("reinstalling and removing the hook reuses the ASAR tail without touching shared data", () => {
+  const original = "console.log('original');";
+  const hook = buildHookSnippet("bundle.js", "plugins");
+  for (const shared of [false, true]) {
+    const asar = readAsarBuffer(makeSyntheticAsar(original));
+    if (shared) asar.header.files.other = { files: { copy: { offset: "0", size: original.length } } };
+    const first = buildPatchedAsarBuffer(asar, original + hook);
+    let current = readAsarBuffer(first);
+    for (let i = 0; i < 5; i++) {
+      const source = stripCleanDeezerHook(getMainSource(current)).source;
+      const next = buildPatchedAsarBuffer(current, source + hook);
+      assert.equal(next.length, first.length);
+      current = readAsarBuffer(next);
+      assert.equal(getMainSource(current), original + hook);
+    }
+    const removed = readAsarBuffer(buildPatchedAsarBuffer(current, original));
+    assert.equal(getMainSource(removed), original);
+    assert.equal(removed.buffer.length - removed.dataStart, original.length * (shared ? 2 : 1));
+    if (shared) {
+      const copy = removed.header.files.other.files.copy;
+      const start = removed.dataStart + Number(copy.offset);
+      assert.equal(removed.buffer.toString("utf8", start, start + copy.size), original);
+    }
+  }
+});
+
 test("Bundle builder produces syntactically valid JS and registers all modules", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cleandeezer-"));
   try {
@@ -74,10 +100,20 @@ test("Bundle builder produces syntactically valid JS and registers all modules",
     // Load the actual bundle with DOMContentLoaded deferred, as during a slow startup.
     const window = { __CD_BRIDGE__: { rpcPort: 48000 } };
     new vm.Script(code).runInNewContext({ window, document: { addEventListener() {} } });
-    const modules = window.CleanDeezer.modules;
+    const cd = window.CleanDeezer;
+    const modules = cd.modules;
     assert.equal(modules.get("discord-rpc")._port, 48000);
-    assert.equal(typeof modules.get("flow")._startVisualizer, "function");
-    assert.equal(typeof modules.get("flow")._openCustomize, "function");
+    const expected = {
+      core: ["_injectCoreStyles", "renderPanel", "registerTab"],
+      flow: ["_startVisualizer", "_openCustomize", "_startNativeFlow", "_renderHistory", "_renderArtistsSection", "_injectStyles"],
+      visuals: ["_markFlowFirst", "_startHomeDrag", "_syncCoverAnim"],
+      lyrics: ["_animateSyllables", "_toggleFloatWin", "_injectLyricsStyles"],
+      reco: ["generateMix", "syncCloudHistory", "getHistorySummary"]
+    };
+    for (const [id, methods] of Object.entries(expected)) {
+      const owner = id === "core" ? cd : modules.get(id);
+      for (const method of methods) assert.equal(typeof owner?.[method], "function", id + "." + method);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

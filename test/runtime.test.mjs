@@ -8,12 +8,17 @@ function runtime(...names) {
   const ctx = vm.createContext({ window: {}, document, console, clearTimeout, setTimeout, clearInterval, URL });
   for (const file of ["core", ...names.map(name => "modules/" + name)]) {
     vm.runInContext(readFileSync(new URL("../mod/client/" + file + ".js", import.meta.url), "utf8"), ctx);
-    try {
-      const subDir = new URL("../mod/client/" + file + "/", import.meta.url);
-      for (const sub of readdirSync(subDir).filter(f => f.endsWith(".js")).sort()) {
-        vm.runInContext(readFileSync(new URL(sub, subDir), "utf8"), ctx);
-      }
-    } catch {}
+    const subDir = new URL("../mod/client/" + file + "/", import.meta.url);
+    let files;
+    try { files = readdirSync(subDir); }
+    catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    for (const sub of files.filter(f => f.endsWith(".js")).sort()) {
+      const url = new URL(sub, subDir);
+      vm.runInContext(readFileSync(url, "utf8"), ctx, { filename: url.href });
+    }
   }
   const cd = ctx.window.CleanDeezer;
   const settings = new Map();
@@ -26,6 +31,24 @@ function runtime(...names) {
   const mod = name => cd.modules.get(name);
   return { cd, st, mod, ctx };
 }
+
+test("panel and module styles load before setup and keep their original IDs", () => {
+  const { cd, mod } = runtime("flow", "lyrics");
+  const styles = new Map();
+  cd.addStyle = (id, css) => styles.set(id, css);
+  cd._injectCoreStyles();
+  mod("flow")._CD = cd;
+  mod("flow")._injectStyles();
+  mod("lyrics")._injectLyricsStyles(cd);
+  assert.match(styles.get("core"), /\.cd-profile-entry/);
+  assert.match(styles.get("flow"), /\.cd-flow-host-active/);
+  assert.match(styles.get("lyrics"), /data-cd-orig-lyrics/);
+
+  const render = () => {};
+  cd.registerTab("mixes", { title: "Test", render });
+  assert.equal(cd.tabs.get("mixes").title, "Flow+");
+  assert.equal(cd.tabs.get("mixes").render, render);
+});
 
 test("sleep uses live volume, respects manual changes and restores on cancel", () => {
   const { cd, st, mod } = runtime("sleep-timer");
@@ -1250,6 +1273,44 @@ test("EQ attaches to detached audio and local gain matches filename format", () 
   mod.teardown(cd);
 });
 
+test("Alt+P toggles the miniplayer from either window without repeating across focus changes", () => {
+  const { cd, ctx, mod } = runtime("miniplayer");
+  const mp = mod("miniplayer");
+  const main = new EventTarget();
+  ctx.document = Object.assign(main, { querySelector: () => null, getElementById: () => null });
+  ctx.getComputedStyle = () => ({ fontFamily: "sans-serif" });
+  ctx.window.open = () => Object.assign(new EventTarget(), {
+    document: {
+      head: { appendChild() {} }, body: {}, createElement: () => ({}),
+      getElementById: () => new EventTarget()
+    },
+    focus() {},
+    close() { this.closed = true; this.dispatchEvent(new Event("pagehide")); }
+  });
+  cd.addStyle = mp._sync = () => {};
+  const press = (target, repeat = false) => {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { altKey: true, code: "KeyP", repeat });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  mp.setup(cd);
+  assert.ok(press(main));
+  const mini = mp._pipWin;
+  assert.ok(mp.isOpen());
+  press(mini, true);
+  assert.ok(mp.isOpen());
+  assert.ok(press(mini));
+  assert.ok(mini.closed);
+  press(main, true);
+  assert.ok(!mp.isOpen());
+  press(main);
+  assert.ok(mp.isOpen());
+  press(main);
+  assert.ok(!mp.isOpen());
+  mp.teardown(cd);
+  assert.ok(!press(main));
+});
+
 test("miniplayer dislike fallback blocks track via reco and skips", () => {
   const { cd, ctx } = runtime("reco", "miniplayer");
   cd.addStyle = () => {};
@@ -1645,6 +1706,67 @@ test("Flow+ popular starts on an empty profile", async () => {
   assert.equal(song, "42");
 });
 
+test("pause cancels pending playlist, Flow and Flow+ starts", async () => {
+  for (const kind of ["playlist", "genre", "popular"]) {
+    const { cd, flow, reco, mod, st } = mixRuntime("playlist-sort");
+    const sort = mod("playlist-sort");
+    sort._CD = cd;
+    sort._tracks = async () => [{ id: 77 }];
+    const played = [];
+    cd.dz.raw = () => ({
+      control: { pause() { st.playing = false; } },
+      play(options) { played.push(options); }
+    });
+    cd.net.json = async () => ({ data: [{ id: 42, artist: { id: 5 } }] });
+    const job = kind === "playlist" ? sort._sortAndPlay(1, "title")
+      : kind === "genre" ? flow._startNativeFlow({ genre: "1" })
+      : reco.generateMix("foryou", { filters: { character: "popular" } });
+    assert.equal(cd.dz.pause(), true);
+    await job;
+    assert.deepEqual(played, [], kind);
+    assert.equal(st.playing, false);
+  }
+});
+
+test("superseded genre and mood searches skip secondary requests", async () => {
+  for (const filters of [{ genre: "1" }, { mood: "test" }]) {
+    const { cd, flow, reco } = mixRuntime();
+    reco._gwCall = null;
+    flow._getNativeMoodMeta = () => ({ query: "test" });
+    let calls = 0;
+    cd.net.json = async () => {
+      calls++;
+      return { data: [1, 2, 3, 4].map(id => ({ id })) };
+    };
+    const job = flow._startNativeFlow(filters);
+    cd.dz.beginPlayback();
+    assert.equal(await job, false);
+    assert.equal(calls, 1);
+  }
+});
+
+test("genre Flow resumes the same queue and a failed pause leaves startup intact", async () => {
+  const { cd, flow, st } = mixRuntime();
+  let canPause = false, starts = 0;
+  cd.dz.raw = () => ({
+    control: { pause() { if (!canPause) return false; st.playing = false; }, play() { st.playing = true; } },
+    isPlaying: () => st.playing,
+    play() { starts++; }
+  });
+  cd.net.json = async () => ({ data: [{ id: 1 }] });
+  const job = flow._startNativeFlow({ genre: "1" });
+  assert.equal(cd.dz.pause(), false);
+  assert.equal(await job, true);
+  canPause = true;
+  await flow._startNativeFlow();
+  assert.equal(st.playing, false);
+  await flow._startNativeFlow();
+  assert.equal(st.playing, true);
+  assert.equal(starts, 1);
+  assert.deepEqual([...flow._pickNativeTracks([{ data: [{ id: 1 }, null, { id: "1" }, {}] }])], ["1"]);
+  assert.equal(flow._pickNativeTracks([{ data: Array.from({ length: 40 }, (_, id) => ({ id })) }]).length, 30);
+});
+
 test("native and genre fallback Flow can pause and resume without rebuilding", async () => {
   const { cd, flow, ctx, st } = mixRuntime();
   let toggles = 0, plays = 0;
@@ -1662,6 +1784,155 @@ test("native and genre fallback Flow can pause and resume without rebuilding", a
   await flow._startNativeFlow();
   assert.equal(plays, 1);
   assert.equal(toggles, 4);
+});
+
+test("native Flow fetches user radio tracks via gateway and never silently switches to Flow+", async () => {
+  const { cd, flow, reco } = mixRuntime();
+  let mixCalls = 0, playArgs = null;
+  reco.generateMix = () => { mixCalls++; };
+  reco._gwCall = async (method) => {
+    if (method === "deezer.getUserData") return { USER: { USER_ID: 42 }, checkForm: "tok" };
+    if (method === "radio.getUserRadio") return { data: [{ SNG_ID: "101" }, { SNG_ID: "202" }] };
+    return null;
+  };
+  cd.dz.raw = () => ({ play: (opts) => { playArgs = opts; } });
+
+  assert.equal(await flow._startNativeFlow(), true);
+  assert.equal(playArgs?.type, "user");
+  assert.equal(playArgs?.id, "42");
+  assert.equal(playArgs?.radio, true);
+  assert.equal(playArgs?.context?.TYPE, "dynamic_page_user_radio");
+  assert.equal(playArgs?.data?.length, 2);
+  assert.equal(flow.getMode(), "flow");
+  assert.equal(mixCalls, 0);
+
+  flow._cachedUserId = "";
+  reco._gwCall = async () => null;
+  assert.equal(await flow._startNativeFlow(), false);
+  assert.equal(flow.getMode(), "flow");
+  assert.equal(mixCalls, 0);
+});
+
+test("native Flow custom genres persist alongside the 4 defaults", () => {
+  const { flow } = mixRuntime();
+  assert.equal(flow.getAllNativeGenres().length, 4);
+  flow.setCustomNativeGenres([
+    { id: "132", label: "Поп" },
+    { id: "129", label: "Jazz" },
+    { id: "129", label: "Jazz dup" }
+  ]);
+  assert.equal(flow.getAllNativeGenres().length, 5);
+  assert.equal(flow._getNativeGenreMeta("129")?.label, "Jazz");
+  assert.equal(flow._getFilterLabelMap().nativeGenre["129"], "Jazz");
+});
+
+test("lyrics centers cover when missing, toggles text when present, and puts source in footer", async () => {
+  const { ctx, mod, cd } = runtime("lyrics");
+  ctx.URLSearchParams = URLSearchParams;
+  const lyrics = mod("lyrics");
+  lyrics._CD = cd;
+  const makeClassList = () => {
+    const s = new Set();
+    return { toggle(name, force) { force ? s.add(name) : s.delete(name); }, has: (n) => s.has(n) };
+  };
+  const nodes = {
+    "#cd-lyr-bg": { style: {} },
+    "#cd-lyr-cover": { style: {} },
+    "#cd-lyr-track": { textContent: "" },
+    "#cd-lyr-artist": { textContent: "" },
+    "#cd-lyr-meta": { textContent: "" },
+    "#cd-lyr-body": { innerHTML: "", children: [], appendChild(el) { this.children.push(el); } },
+    "#cd-lyr-toggle-text": { classList: makeClassList() }
+  };
+  lyrics._overlay = {
+    classList: makeClassList(),
+    querySelector: (sel) => nodes[sel] || { style: {} }
+  };
+  lyrics._updateOffsetUi = () => {};
+  ctx.document.createElement = () => ({ className: "", dataset: {}, textContent: "", addEventListener() {} });
+  cd.setSetting("lyrics:source", "lrclib-only");
+
+  // 1. No lyrics -> centered, toggle hidden
+  cd.net.json = async () => null;
+  await lyrics._loadTrack({ id: "1", title: "None", artist: "A" });
+  assert.equal(lyrics._overlay.classList.has("cd-lyr-centered"), true);
+  assert.equal(nodes["#cd-lyr-toggle-text"].classList.has("show"), false);
+
+  // 2. Lyrics found -> not centered, meta empty, source in footer, toggle works
+  nodes["#cd-lyr-body"].children = [];
+  cd.net.json = async () => ({ plainLyrics: "Hello world", trackName: "Song", artistName: "A" });
+  await lyrics._loadTrack({ id: "2", title: "Song", artist: "A" });
+  assert.equal(lyrics._overlay.classList.has("cd-lyr-centered"), false);
+  assert.equal(nodes["#cd-lyr-meta"].textContent, "");
+  assert.equal(nodes["#cd-lyr-toggle-text"].classList.has("show"), true);
+  assert.equal(nodes["#cd-lyr-body"].children.at(-1)?.textContent, "Источник текста: LRCLIB");
+
+  lyrics._lyricsHidden = true;
+  lyrics._syncLyricsLayout();
+  assert.equal(lyrics._overlay.classList.has("cd-lyr-centered"), true);
+});
+
+test("JSON cache coalesces identical requests, retries errors and bounds positive and negative entries", async () => {
+  const { cd, ctx } = runtime();
+  let now = 0, calls = 0;
+  const base = "https://api.deezer.com/track/";
+  Object.assign(ctx, { AbortController, Date: { now: () => now }, fetch: async url => {
+    calls++;
+    if (url.endsWith("fail")) throw Error("offline");
+    if (url.endsWith("missing")) return { status: 404 };
+    return { ok: true, json: async () => ({ url }) };
+  } });
+  await Promise.all(Array.from({ length: 20 }, () => cd.net.json(base + 1)));
+  assert.equal(calls, 1);
+  await cd.net.json(base + 1, { fresh: true });
+  await Promise.all([500, 900].map(timeoutMs => cd.net.json(base + 2, { timeoutMs })));
+  assert.equal(calls, 4);
+  for (let i = 0; i < 2; i++) await assert.rejects(cd.net.json(base + "fail"), /offline/);
+  assert.equal(calls, 6);
+  await assert.rejects(cd.net.json("https://example.invalid/"));
+  for (let i = 0; i < 300; i++) await cd.net.json(base + i);
+  assert.equal(cd._cache.size, 256);
+  await cd.net.json(base + 44);
+  assert.equal(await cd.net.json(base + "missing"), null);
+  assert.ok(cd._cache.has(base + 44));
+  assert.ok(!cd._cache.has(base + 45));
+  now += 600001;
+  await cd.net.json(base + 1);
+  assert.equal(cd._cache.size, 1);
+  assert.equal(cd.net._pending.size, 0);
+});
+
+test("Flow throttles offline retries, coalesces history reads and leaves an empty result idle", async () => {
+  const { cd, flow, ctx, store } = mixRuntime();
+  let now = 0, reads = 0, requests = 0, offline = true, retry;
+  Object.assign(ctx, { Date: { now: () => now }, setTimeout: () => 0, clearTimeout() {} });
+  cd.addStyle = flow._ensureSidebarItem = flow._syncDynamicUi = () => {};
+  flow.setup(cd);
+  flow._isOpen = true;
+  const wrap = { children: [1], querySelector: () => ({ addEventListener: (_, fn) => { retry = fn; } }) };
+  flow._pageEl = { querySelector: key => key === "#cd-flow-artists-wrap" ? wrap : null };
+  flow._findUserId = () => "123";
+  store.all = async () => { reads++; return []; };
+  cd.net.json = async () => { requests++; if (offline) throw Error("offline"); return { data: [] }; };
+  const tick = async () => {
+    now += 1000;
+    cd.emit("player:state", {});
+    await flow._lowerJob?.promise;
+  };
+  await Promise.all([tick(), flow._renderLowerBlocks()]);
+  for (let i = 1; i < 60; i++) await tick();
+  assert.equal(reads, 3);
+  assert.equal(requests, 9);
+  offline = false;
+  retry();
+  await flow._lowerJob.promise;
+  now += 300000;
+  await tick();
+  assert.equal(reads, 4);
+  assert.equal(requests, 12);
+  cd.emit("player:track", {});
+  await flow._lowerJob.promise;
+  assert.equal(reads, 5);
 });
 
 test("Flow keeps late artist results off a reopened page and shows track 25", async () => {
@@ -1688,6 +1959,148 @@ test("Flow keeps late artist results off a reopened page and shows track 25", as
   st.song.id = "25";
   flow._renderQueue();
   assert.match(fresh.children[24].className, /active/);
+});
+
+test("Flow uses the player snapshot and replaces a failed WebGL canvas only once", () => {
+  const { cd, flow, ctx, st } = mixRuntime();
+  let frame, compiles = 0, reads = 0, draws = 0, deleted = 0;
+  const gl = {
+    clearColor() {}, createShader: () => ({}), shaderSource() {},
+    compileShader() { compiles++; }, getShaderParameter: () => false,
+    deleteShader() { deleted++; }
+  };
+  const fresh = { isConnected: true };
+  let canvas = { isConnected: true, getContext: () => gl, cloneNode: () => fresh,
+    replaceWith(el) { this.isConnected = false; canvas = el; } };
+  ctx.performance = { now: () => 0 };
+  ctx.requestAnimationFrame = fn => { frame = fn; return 1; };
+  cd._lastState = st;
+  cd.setSetting("flow:paletteMode", "cover");
+  cd.dz.state = () => { reads++; return st; };
+  flow._pageEl = { querySelector: () => canvas };
+  flow._isOpen = true;
+  flow._drawFlow2d = el => { assert.equal(el, fresh); draws++; };
+  flow._startVisualizer();
+  for (let i = 1; i <= 144; i++) frame(i * 1000 / 144);
+  assert.equal(compiles, 2);
+  assert.equal(deleted, 2);
+  assert.equal(draws, 36);
+  assert.equal(reads, 0);
+  flow._stopVisualizer();
+});
+
+test("fullscreen lyrics suspend Flow until both canvas and document are visible", () => {
+  const { cd, mod, ctx } = runtime("flow", "lyrics");
+  const flow = mod("flow"), lyrics = mod("lyrics");
+  const frames = new Map();
+  let id = 0, intersect;
+  ctx.requestAnimationFrame = fn => { frames.set(++id, fn); return id; };
+  ctx.cancelAnimationFrame = key => frames.delete(key);
+  ctx.IntersectionObserver = class {
+    constructor(fn) { intersect = isIntersecting => fn([{ isIntersecting }]); }
+    observe() {}
+    disconnect() {}
+  };
+  ctx.document.body = ctx.document.documentElement = { classList: { toggle() {} } };
+  lyrics._CD = flow._CD = cd;
+  lyrics._syncNativeActionBtn = lyrics._tick = () => {};
+  flow.active = flow._isOpen = true;
+  flow._pageEl = { querySelector: () => ({ isConnected: true }) };
+  flow._startVisualizer();
+  assert.equal(frames.size, 1);
+  lyrics.toggle(true);
+  intersect(true);
+  assert.equal(frames.size, 0);
+  ctx.document.hidden = true;
+  lyrics.toggle(false);
+  assert.equal(frames.size, 0);
+  intersect(false);
+  ctx.document.hidden = false;
+  flow._onVizVisibility();
+  assert.equal(frames.size, 0);
+  intersect(true);
+  assert.equal(frames.size, 1);
+  lyrics.toggle(true);
+  assert.equal(frames.size, 0);
+  lyrics.toggle(false);
+  lyrics.toggle(false);
+  assert.equal(frames.size, 1);
+  flow._stopVisualizer();
+  lyrics.toggle(false);
+  assert.equal(frames.size, 0);
+});
+
+test("cover animation follows the live canvas through both rendering modes", () => {
+  const { cd, mod, ctx } = runtime("visuals");
+  const visuals = mod("visuals");
+  let frame, now = 0, swaps = 0, draws = 0;
+  const makeCanvas = () => ({
+    classList: { add() {} }, cloneNode: makeCanvas,
+    replaceWith(el) { swaps++; canvas = el; }
+  });
+  let canvas = makeCanvas();
+  ctx.document.getElementById = id => id === "cd-lyr-canvas" ? canvas : null;
+  ctx.performance = { now: () => now };
+  ctx.requestAnimationFrame = fn => { frame = fn; return 1; };
+  cd._lyricsOpen = true;
+  Object.assign(visuals, {
+    active: true, _CD: cd,
+    _initSilkGl(el) {
+      assert.equal(el, canvas);
+      this._bgCanvas = el;
+      this._bgProg = this._bgUniforms = {};
+      return this._bgGl = new Proxy({}, { get: () => () => {} });
+    },
+    _drawOrbs2d(el) { assert.equal(el, canvas); draws++; }
+  });
+  for (const mode of ["silk", "orbs", "silk"]) {
+    cd.setSetting("visuals:bgMode", mode);
+    visuals._syncCoverAnim();
+    for (let i = 0; i < 5; i++) frame(now += 20);
+  }
+  assert.equal(draws, 5);
+  assert.equal(swaps, 2);
+  let attempts = 0;
+  visuals._initSilkGl = () => { attempts++; return null; };
+  for (const mode of ["orbs", "silk"]) {
+    cd.setSetting("visuals:bgMode", mode);
+    for (let i = 0; i < 5; i++) frame(now += 20);
+  }
+  assert.equal(attempts, 1);
+  assert.equal(draws, 15);
+});
+
+test("paused karaoke repaints only on seek or offset change and resumes on play", () => {
+  const { cd, mod, ctx, st } = runtime("lyrics");
+  const lyrics = mod("lyrics");
+  let writes = 0, offset = 0, frame;
+  ctx.requestAnimationFrame = fn => { frame = fn; return 1; };
+  ctx.cancelAnimationFrame = () => { frame = null; };
+  const syllables = Array.from({ length: 10 }, (_, i) => ({
+    start: i, end: i + 1, el: { style: { setProperty() { writes++; } } }
+  }));
+  Object.assign(lyrics, {
+    _CD: cd, _isSyllable: true, _open: true, _trackId: st.song.id, _activeIdx: 0,
+    _overlay: { querySelector: () => null }, _getOffset: () => offset,
+    _applyFontSize() {}, _syncNativeActionBtn() {}, _lines: [{ time: 0, _sylEls: syllables }]
+  });
+  st.position = 4;
+  lyrics._tick();
+  assert.ok(frame);
+  st.playing = false;
+  lyrics._tick();
+  assert.equal(frame, null);
+  writes = 0;
+  for (let i = 0; i < 60; i++) lyrics._tick();
+  assert.equal(writes, 0);
+  st.position++;
+  lyrics._tick();
+  offset = 0.3;
+  lyrics._tick();
+  assert.equal(writes, 100);
+  st.playing = true;
+  lyrics._tick();
+  assert.ok(frame);
 });
 
 test("Flow ignores the settings main and restarts the canvas after visibility changes", () => {

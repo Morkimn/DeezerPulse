@@ -53,12 +53,32 @@ function computeIntegrity(contentBuf) {
   return { algorithm: "SHA256", hash, blockSize: BLOCK_SIZE, blocks };
 }
 
+function canReplaceTail(files, main, offset) {
+  for (const entry of Object.values(files)) {
+    if (entry === main || entry.link || entry.unpacked) continue;
+    if (entry.files) {
+      if (!canReplaceTail(entry.files, main, offset)) return false;
+    } else {
+      const end = Number(entry.offset) + Number(entry.size);
+      if (!Number.isSafeInteger(end) || end > offset) return false;
+    }
+  }
+  return true;
+}
+
 export function buildPatchedAsarBuffer(asar, newMainSource) {
   const headerClone = structuredClone(asar.header);
   const mainBuf = Buffer.from(newMainSource, "utf8");
-  const originalData = asar.buffer.subarray(asar.dataStart);
+  let originalData = asar.buffer.subarray(asar.dataStart);
 
   const entry = headerClone.files.build.files["main.js"];
+  const offset = Number(entry.offset);
+  // Only discard the old script if no other packed entry needs those bytes.
+  if (Number.isSafeInteger(offset) && offset >= 0 && offset <= originalData.length &&
+      offset + Number(entry.size) === originalData.length &&
+      canReplaceTail(headerClone.files, entry, offset)) {
+    originalData = originalData.subarray(0, offset);
+  }
   entry.offset = String(originalData.length);
   entry.size = mainBuf.length;
   entry.integrity = computeIntegrity(mainBuf);
@@ -110,6 +130,7 @@ export function buildHookSnippet(bundlePath, pluginsDir, nodePath = "") {
   const pluginsLiteral = JSON.stringify(pluginsDir);
   const nodeLiteral = JSON.stringify(nodePath || "");
   return `${HOOK_START}try{
+if(!process.env.DZ_DEVTOOLS)process.env.DZ_DEVTOOLS="yes";
 var e=require("electron"),fs=require("fs"),path=require("path"),http=require("http"),crypto=require("crypto"),cp=require("child_process");
 var bundlePath=${bundleLiteral};
 var pluginsDir=${pluginsLiteral};
