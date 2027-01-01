@@ -26,6 +26,7 @@ Thumbs.db
 .idea/
 
 # Local audit & review reports
+AGENTS.md
 AUDIT-*.md
 PERFORMANCE-*.md
 RELEASE-*-AUDIT.md
