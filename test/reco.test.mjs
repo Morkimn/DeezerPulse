@@ -286,6 +286,46 @@ test("IndexedDB retries after failure and orders records before trimming", async
   assert.equal(calls, 2);
 });
 
+test("RecoStore.prune drops oldest non-like rows first and preserves zero-timestamp likes", async () => {
+  const { ctx } = runtime("reco");
+  const store = vm.runInContext("RecoStore", ctx);
+  const rows = [
+    { uid: 1, outcome: "like", at: 0 },
+    ...Array.from({ length: 105 }, (_, i) => ({ uid: i + 2, outcome: "complete", at: 1000 + i }))
+  ];
+  const deleted = [];
+  ctx.indexedDB = {
+    open() {
+      const req = {
+        result: {
+          transaction() {
+            const tx = {
+              objectStore: () => ({
+                getAll() {
+                  const r = { result: rows.slice() };
+                  queueMicrotask(() => {
+                    r.onsuccess();
+                    tx.oncomplete?.();
+                  });
+                  return r;
+                },
+                delete(uid) { deleted.push(uid); }
+              })
+            };
+            return tx;
+          }
+        }
+      };
+      queueMicrotask(() => req.onsuccess());
+      return req;
+    }
+  };
+  const removed = await store.prune(100);
+  assert.equal(removed, 6);
+  assert.equal(deleted.includes(1), false);
+  assert.deepEqual(deleted, [2, 3, 4, 5, 6, 7]);
+});
+
 test("cloud playback timestamps are stable, missing dates skipped and failed writes not counted", async () => {
   const { cd, reco, store, rows, ctx } = mixRuntime();
   cd.log = () => {};

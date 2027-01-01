@@ -8,20 +8,26 @@
         }
         .cd-flow-nav-item {
           list-style: none;
-          margin: 2px 0;
+          margin: var(--cd-nav-mt, 0px) 0 var(--cd-nav-mb, 0px);
+          padding: 0;
           width: 100%;
+          box-sizing: border-box;
         }
         .cd-flow-nav-link {
           display: flex;
           align-items: center;
-          gap: 14px;
-          height: 44px;
-          padding: 0 16px;
-          border-radius: 999px;
+          gap: var(--cd-nav-gap, 12px);
+          height: var(--cd-nav-h, 40px);
+          margin: 0 var(--cd-nav-mr, 0px) 0 var(--cd-nav-ml, 0px);
+          padding: 0 var(--cd-nav-pr, 12px) 0 var(--cd-nav-pl, 12px);
+          border-radius: var(--cd-nav-radius, 999px);
           color: inherit;
           text-decoration: none;
-          font-size: 15px;
-          font-weight: 600;
+          font-family: var(--cd-nav-ff, inherit);
+          font-size: var(--cd-nav-fs, 15px);
+          font-weight: var(--cd-nav-fw, 600);
+          letter-spacing: var(--cd-nav-ls, normal);
+          line-height: 1.2;
           opacity: 0.85;
           box-sizing: border-box;
           transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
@@ -42,9 +48,14 @@
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          width: 22px;
-          height: 22px;
+          width: var(--cd-nav-icon-w, 20px);
+          height: var(--cd-nav-icon-h, 20px);
           flex-shrink: 0;
+        }
+        .cd-flow-nav-icon svg {
+          width: 100%;
+          height: 100%;
+          display: block;
         }
         .cd-flow-nav-item.cd-flow-nav-collapsed {
           display: flex;
@@ -54,11 +65,12 @@
         }
         .cd-flow-nav-item.cd-flow-nav-collapsed .cd-flow-nav-link {
           width: 100%;
-          height: 44px;
+          height: var(--cd-nav-h, 40px);
+          margin: 0;
           padding: 0;
           gap: 0;
           justify-content: center;
-          border-radius: 999px;
+          border-radius: var(--cd-nav-radius, 999px);
         }
         .cd-flow-nav-item.cd-flow-nav-collapsed .cd-flow-nav-label {
           display: none;
@@ -1007,6 +1019,7 @@
         .cd-flow-quick input:checked::before { transform: translateX(14px); }
         .cd-flow-pal-inline {
           display: flex;
+          flex-wrap: wrap;
           align-items: center;
           justify-content: space-between;
           gap: 10px;

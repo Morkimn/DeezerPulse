@@ -20,7 +20,26 @@ set "INSTALL_DIR=%INSTALL_DIR:"=%"
 if not defined INSTALL_DIR set "INSTALL_DIR=%DEFAULT_DIR%"
 if "%INSTALL_DIR:~-1%"=="\" set "INSTALL_DIR=%INSTALL_DIR:~0,-1%"
 
+set "ACTION=install"
+if not exist "%INSTALL_DIR%\.git" goto :check_deps
+
 echo.
+echo Обнаружена установленная копия в "%INSTALL_DIR%".
+echo   [1] Обновить с GitHub и переустановить патч (по умолчанию)
+echo   [2] Починить патч после обновления Deezer (без Git / офлайн)
+echo   [3] Удалить мод из Deezer
+echo.
+set "CHOICE="
+set /p "CHOICE=Выберите действие (1/2/3, Enter = 1): "
+if defined CHOICE set "CHOICE=%CHOICE:"=%"
+if defined CHOICE set "CHOICE=%CHOICE: =%"
+if "%CHOICE%"=="2" set "ACTION=repair"
+if "%CHOICE%"=="3" set "ACTION=uninstall"
+
+:check_deps
+echo.
+if /i not "%ACTION%"=="install" goto :check_node
+
 echo [1/3] Проверка зависимостей (Git и Node.js 22+)...
 
 call :find_git
@@ -39,7 +58,12 @@ if not defined GIT_EXE (
   echo [Ошибка] Не удалось найти Git после установки. Перезапустите батник.
   goto :fail
 )
+goto :check_node_run
 
+:check_node
+echo [1/2] Проверка Node.js 22+...
+
+:check_node_run
 call :find_node
 if not defined NODE_EXE (
   echo Node.js 22+ не найден. Попытка установить через winget...
@@ -57,8 +81,11 @@ if not defined NODE_EXE (
   goto :fail
 )
 
-for %%G in ("%GIT_EXE%") do set "PATH=%%~dpG;%PATH%"
+if defined GIT_EXE for %%G in ("%GIT_EXE%") do set "PATH=%%~dpG;%PATH%"
 for %%N in ("%NODE_EXE%") do set "PATH=%%~dpN;%PATH%"
+
+if /i "%ACTION%"=="uninstall" goto :do_uninstall
+if /i "%ACTION%"=="repair" goto :do_repair
 
 echo.
 if exist "%INSTALL_DIR%\.git" (
@@ -81,6 +108,20 @@ echo [3/3] Установка мода в Deezer Desktop...
 if errorlevel 1 goto :ask_deezer
 goto :done
 
+:do_repair
+echo.
+echo [2/2] Восстановление патча в Deezer Desktop...
+"%NODE_EXE%" "%INSTALL_DIR%\mod\patcher.mjs" install --relaunch
+if errorlevel 1 goto :ask_deezer
+goto :done
+
+:do_uninstall
+echo.
+echo [2/2] Удаление мода из Deezer Desktop...
+"%NODE_EXE%" "%INSTALL_DIR%\mod\patcher.mjs" uninstall --relaunch
+if errorlevel 1 goto :ask_deezer
+goto :done_uninstall
+
 :ask_deezer
 echo.
 set "DEEZER_PATH="
@@ -88,8 +129,23 @@ set /p "DEEZER_PATH=Если Deezer.exe не найден, укажите пол
 if not defined DEEZER_PATH goto :fail
 set "DEEZER_PATH=%DEEZER_PATH:"=%"
 if not defined DEEZER_PATH goto :fail
+if /i "%ACTION%"=="uninstall" (
+  "%NODE_EXE%" "%INSTALL_DIR%\mod\patcher.mjs" uninstall --deezer "%DEEZER_PATH%" --relaunch
+  if errorlevel 1 goto :fail
+  goto :done_uninstall
+)
 "%NODE_EXE%" "%INSTALL_DIR%\mod\patcher.mjs" install --deezer "%DEEZER_PATH%" --relaunch
 if errorlevel 1 goto :fail
+goto :done
+
+:done_uninstall
+echo.
+echo ====================================================
+echo   Готово! Мод DeezerPulse удалён из Deezer.
+echo ====================================================
+echo.
+pause
+exit /b 0
 
 :done
 

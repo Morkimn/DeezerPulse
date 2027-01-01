@@ -155,6 +155,9 @@
         const mode = this.getMode();
         const isNative = mode === "flow";
         const palMode = CD.getSetting("flow:paletteMode", "deezer");
+        const vizMode = ["classic", "cloud", "live", "waves"].includes(CD.getSetting("flow:visualizer", "cloud"))
+          ? CD.getSetting("flow:visualizer", "cloud")
+          : "cloud";
 
         const draft = isNative
           ? { ...(this.getNativeFlowFilters?.() || {}) }
@@ -166,6 +169,15 @@
             <div class="cd-flow-pal-seg" role="group" aria-label="Палитра визуализатора">
               <button type="button" class="cd-flow-pal-opt ${palMode !== "cover" ? "active" : ""}" data-pal="deezer">Цвета Deezer</button>
               <button type="button" class="cd-flow-pal-opt ${palMode === "cover" ? "active" : ""}" data-pal="cover">От обложки</button>
+            </div>
+          </div>
+          <div class="cd-flow-pal-inline">
+            <span class="cd-flow-pal-lbl">Визуализатор</span>
+            <div class="cd-flow-pal-seg" role="group" aria-label="Режим визуализатора">
+              <button type="button" class="cd-flow-pal-opt ${vizMode === "classic" ? "active" : ""}" data-viz="classic" title="Классическое облако">Классика</button>
+              <button type="button" class="cd-flow-pal-opt ${vizMode === "cloud" ? "active" : ""}" data-viz="cloud" title="Мягкое облако">Мягкое</button>
+              <button type="button" class="cd-flow-pal-opt ${vizMode === "live" ? "active" : ""}" data-viz="live" title="Живое облако">Живое</button>
+              <button type="button" class="cd-flow-pal-opt ${vizMode === "waves" ? "active" : ""}" data-viz="waves" title="Световые волны">Волны</button>
             </div>
           </div>
         `;
@@ -439,13 +451,24 @@
           };
         }
 
-        backdrop.querySelectorAll(".cd-flow-pal-opt").forEach((btn) => {
+        backdrop.querySelectorAll(".cd-flow-pal-opt[data-pal]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const val = btn.dataset.pal === "cover" ? "cover" : "deezer";
             CD.setSetting("flow:paletteMode", val);
-            backdrop.querySelectorAll(".cd-flow-pal-opt").forEach((b) => {
+            backdrop.querySelectorAll(".cd-flow-pal-opt[data-pal]").forEach((b) => {
               b.classList.toggle("active", b.dataset.pal === val);
             });
+          });
+        });
+
+        backdrop.querySelectorAll(".cd-flow-pal-opt[data-viz]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const val = ["classic", "cloud", "live", "waves"].includes(btn.dataset.viz) ? btn.dataset.viz : "cloud";
+            CD.setSetting("flow:visualizer", val);
+            backdrop.querySelectorAll(".cd-flow-pal-opt[data-viz]").forEach((b) => {
+              b.classList.toggle("active", b.dataset.viz === val);
+            });
+            this._pulseVisualizer?.();
           });
         });
 

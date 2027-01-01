@@ -123,6 +123,8 @@
       document.querySelectorAll?.('[data-cd-flow-nav-list="1"]').forEach((el) => el.removeAttribute("data-cd-flow-nav-list"));
       this._navItem?.remove();
       this._navItem = null;
+      this._sampleNavLink = null;
+      this._navMetricsSig = "";
       CD.removeStyle("flow");
     },
 
@@ -241,12 +243,120 @@
       return null;
     },
 
+    _syncSidebarMetrics(collapsed = false) {
+      const wrap = this._navItem;
+      if (!wrap || !wrap.isConnected || !wrap.style?.setProperty || collapsed) return;
+      let sample = this._sampleNavLink;
+      if (!sample || !sample.isConnected || !sample.getBoundingClientRect?.().width) {
+        const list = wrap.parentElement;
+        sample = [...(list?.querySelectorAll?.("a[href]") || [])]
+          .find((a) => !a.closest?.("#cd-sidebar-flow-item") && a.getBoundingClientRect?.().width > 0) ||
+          this._findSidebarList()?.sampleLink || null;
+        this._sampleNavLink = sample;
+      }
+      if (!sample?.getBoundingClientRect || !wrap.getBoundingClientRect) return;
+
+      const wrapRect = wrap.getBoundingClientRect();
+      const sampleRect = sample.getBoundingClientRect();
+      if (!wrapRect?.width || !sampleRect?.width || !sampleRect?.height) return;
+
+      const getStyle = typeof window.getComputedStyle === "function" ? window.getComputedStyle : null;
+      const linkStyle = getStyle?.(sample);
+      const refItem = sample.closest?.("li") || (sample.parentElement === wrap.parentElement ? sample : sample.parentElement);
+      const refStyle = refItem && refItem !== wrap.parentElement ? getStyle?.(refItem) : null;
+
+      const svg = sample.querySelector?.("svg");
+      const svgRect = svg?.getBoundingClientRect?.();
+      const hasSvg = Boolean(svgRect && svgRect.width >= 12 && svgRect.width <= 36 && svgRect.height >= 12 && svgRect.height <= 36);
+
+      const findTextNode = (node) => {
+        for (const child of node?.childNodes || []) {
+          if (child.nodeType === 3 && child.nodeValue?.trim()) return child;
+          if (child.nodeType === 1 && String(child.tagName || "").toLowerCase() !== "svg") {
+            const found = findTextNode(child);
+            if (found) return found;
+          }
+        }
+        return null;
+      };
+
+      const textNode = findTextNode(sample);
+      const labelEl = textNode?.parentElement && textNode.parentElement !== sample ? textNode.parentElement : null;
+      let labelLeft = NaN;
+      if (textNode && typeof document.createRange === "function") {
+        try {
+          const range = document.createRange();
+          const raw = textNode.nodeValue || "";
+          const start = raw.search(/\S/);
+          range.setStart(textNode, Math.max(0, start));
+          range.setEnd(textNode, raw.length);
+          const tr = range.getBoundingClientRect?.();
+          if (tr && tr.width > 0) labelLeft = tr.left;
+        } catch {}
+      }
+      if (!Number.isFinite(labelLeft) && labelEl?.getBoundingClientRect) {
+        const lr = labelEl.getBoundingClientRect();
+        if (lr && lr.width > 0) labelLeft = lr.left;
+      }
+
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const px = (v) => `${Math.round(v * 100) / 100}px`;
+
+      const ml = clamp(sampleRect.left - wrapRect.left, -24, 48);
+      const rawMr = wrapRect.right - sampleRect.right;
+      const mr = rawMr >= -24 && rawMr <= 48 ? rawMr : 0;
+      const height = clamp(sampleRect.height, 28, 64);
+
+      const padLeft = hasSvg
+        ? clamp(svgRect.left - sampleRect.left, 0, 48)
+        : clamp(parseFloat(linkStyle?.paddingLeft) || 12, 0, 48);
+      const parsedRight = parseFloat(linkStyle?.paddingRight);
+      const padRight = Number.isFinite(parsedRight) ? clamp(parsedRight, 0, 48) : padLeft;
+      const iconW = hasSvg ? svgRect.width : 20;
+      const iconH = hasSvg ? svgRect.height : 20;
+
+      let gap = NaN;
+      if (hasSvg && Number.isFinite(labelLeft)) {
+        gap = clamp(labelLeft - svgRect.right, 2, 32);
+      } else {
+        const cssGap = parseFloat(linkStyle?.columnGap || linkStyle?.gap);
+        if (Number.isFinite(cssGap) && cssGap >= 0) gap = clamp(cssGap, 2, 32);
+      }
+
+      const labelStyle = getStyle?.(labelEl || sample);
+      const vars = {
+        "--cd-nav-ml": px(ml),
+        "--cd-nav-mr": px(mr),
+        "--cd-nav-h": px(height),
+        "--cd-nav-pl": px(padLeft),
+        "--cd-nav-pr": px(padRight),
+        "--cd-nav-icon-w": px(iconW),
+        "--cd-nav-icon-h": px(iconH)
+      };
+      if (Number.isFinite(gap)) vars["--cd-nav-gap"] = px(gap);
+      if (linkStyle?.borderRadius && linkStyle.borderRadius !== "0px") vars["--cd-nav-radius"] = linkStyle.borderRadius;
+      if (labelStyle?.fontFamily) vars["--cd-nav-ff"] = labelStyle.fontFamily;
+      if (labelStyle?.fontSize) vars["--cd-nav-fs"] = labelStyle.fontSize;
+      if (labelStyle?.fontWeight) vars["--cd-nav-fw"] = labelStyle.fontWeight;
+      if (labelStyle?.letterSpacing && labelStyle.letterSpacing !== "normal") vars["--cd-nav-ls"] = labelStyle.letterSpacing;
+      if (refStyle?.marginTop) vars["--cd-nav-mt"] = refStyle.marginTop;
+      if (refStyle?.marginBottom) vars["--cd-nav-mb"] = refStyle.marginBottom;
+
+      const sig = Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(";");
+      if (sig === this._navMetricsSig) return;
+      this._navMetricsSig = sig;
+      for (const [k, v] of Object.entries(vars)) {
+        wrap.style.setProperty(k, v);
+      }
+    },
+
     _syncSidebarCollapsed() {
       if (!this._navItem || !this._navItem.isConnected) return;
       const box = this._navItem.parentElement || this._navItem;
       const w = box.getBoundingClientRect?.().width || 0;
       const collapsed = w > 0 && w < 120;
       this._navItem.classList.toggle("cd-flow-nav-collapsed", collapsed);
+      this._syncSidebarMetrics(collapsed);
     },
 
     _ensureSidebarItem() {
@@ -288,6 +398,8 @@
         found.list.prepend(wrap);
       }
       this._navItem = wrap;
+      this._sampleNavLink = found.sampleLink || null;
+      this._navMetricsSig = "";
       if (found.list) found.list.setAttribute("data-cd-flow-nav-list", "1");
       this._syncSidebarCollapsed();
 

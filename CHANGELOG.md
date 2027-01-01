@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.8.0
+
+### Added
+
+- Four Flow visualizer modes (**Classic Cloud**, **Soft Cloud**, **Live Cloud**, and **Light Waves**) selectable both in Appearance settings and inside the Flow / Flow+ Customize modal, with matching 2D fallbacks and lower idle/eco frame budgets.
+- Quick Flow+ controls (discovery level, artist diversity, infinite wave) inside the Flow+ Customize modal, reset together with filters via the reset button.
+- Flow+ playlist export: save or update the current Flow+ queue as a cloud Deezer playlist for mobile listening, and open the saved playlist directly from Flow.
+- Inline Discord Application ID setup and clearer startup error feedback directly in the Discord RPC settings tab.
+- Offline repair and uninstall options in `DeezerPulse-Installer.bat` for existing installations, plus `npm run reinstall` for local development.
+- Toggle (`playlist-sort:showBar`, off by default) for the floating playlist sort bar, automatically hidden while the Flow tab is open.
+
+### Changed
+
+- Improved Flow+ recommendation quality: balanced discovery ratio across full and sparse queues, enforced the 30-track artist repeat cap across refills and mid-queue insertions, favored related artists on close transitions, decayed track skip and play weights over time, prioritized week-old listens in Rediscover, and hardened instrumental/language filtering.
+- Aligned the Flow sidebar navigation item dynamically against Deezer's native Home link (pill margins, icon position and size, text gap, height, and typography).
+- Added periodic IndexedDB history pruning (`RecoStore.prune`, 5000-record cap) that drops the oldest non-like plays first so cloud-loved entries stay intact.
+
+### Fixed
+
+- Preserved the original `seedArtist` across refills, `more_favorites`, and queue refresh in artist seed mixes.
+- Prevented `favoriteBoost` and the `favorite` character filter from overriding discovery ratios in Discovery mode, and switched `more_favorites` from Discovery to `foryou`.
+- Fixed queue synchronization when `dz.queueNext` falls back to `dz.queue`, along with generation and playlist export edge cases.
+
+### Upgrading from 2.7.2
+
+Use the Updates tab or run `.\install.ps1` from the updated source directory, then reopen Deezer. The loader hook changed in this version to accept an optional Discord Application ID and surface startup errors on `/rpc-service`.
+
 ## 2.7.2
 
 ### Fixed

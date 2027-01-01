@@ -34,7 +34,7 @@ A client mod and Discord RPC add-on for Deezer Desktop on Windows.
 
 DeezerPulse builds a JS bundle from source and adds a small loader to Deezer's `app.asar`. Your settings and optional listening history stay local on your PC.
 
-Check the [2.7.2 changelog](CHANGELOG.md#272) to see what's new.
+Check the [2.8.0 changelog](CHANGELOG.md#280) to see what's new.
 
 ## Features
 
@@ -51,9 +51,9 @@ Check the [2.7.2 changelog](CHANGELOG.md#272) to see what's new.
   - Hide sidebar items you don't use, switch to a more compact layout, pick AMOLED Black or Graphite Studio dark themes, or add your own CSS.
   - Matching Like/Dislike buttons in the player bar, playlist sorting, duplicate finder, saved queues, and a sleep timer.
 - **Recommendations & stats**
-  - **Flow** works with Deezer radio, moods, and genres. Search the genre picker to add more genres next to the four defaults.
-  - **Flow+** builds mixes from what you listen to and the artists you like. The Flow page also shows your recent tracks, artist mixes, and queue.
-  - Optional local listening history (in IndexedDB), limits on how often the same artist repeats, snooze/block options for artists and tracks, and daily/monthly stats.
+  - **Flow** works with Deezer radio, moods, genres, and four audio-reactive visualizers. Search the genre picker to add more genres next to the four defaults.
+  - **Flow+** builds mixes from what you listen to and the artists you like, with quick discovery/diversity controls in the Customize modal and one-click saving of the Flow+ queue to a cloud Deezer playlist. The Flow page also shows your recent tracks, artist mixes, and queue.
+  - Optional local listening history (in IndexedDB), limits on how often the same artist repeats, snooze/block options synced with Deezer, and daily/monthly stats.
 - **Discord RPC**
   - Runs in the background via Windows media controls (SMTC) with start/stop/restart buttons, auto-start with Deezer, custom display modes, link buttons, pause timeout, and basic status info.
 - **System & plugins**
@@ -81,7 +81,7 @@ Start Deezer again and open settings from the gear icon in the titlebar or **–ù–
 
 ## Update & Uninstall
 
-DeezerPulse checks `origin/main` on startup and every 10 minutes in the background. When there's an update, it pulls the changes, rebuilds the bundle, reloads or restarts Deezer, and shows a notification with the new version. You can turn auto-updates off anytime in the **Updates** tab.
+DeezerPulse checks `origin/main` on startup and every 6 hours in the background. When there's an update and automatic installation is enabled, it waits until the app is paused and your PC has been idle for 1 hour, then pulls the changes, rebuilds the bundle, reloads or restarts Deezer, and shows a notification with the new version. You can turn auto-updates off anytime in the **Updates** tab.
 
 Auto-updates only run on `main` when there are no uncommitted edits to tracked files and no unpushed local commits (check `git status -sb` first if you changed anything). The restore button rolls back to the previous bundle and turns auto-updates off, while leaving the repo and loader alone.
 
@@ -121,9 +121,10 @@ The [builder](mod/build.mjs) loads each entry file and then all JS files inside 
 | Entry | Submodules |
 | --- | --- |
 | [Core](mod/client/core.js) | [Settings panel and styles](mod/client/core/) |
+| [Audio](mod/client/modules/audio.js) | [Crossfade, equalizer and audio UI](mod/client/modules/audio/) |
 | [Flow](mod/client/modules/flow.js) | [Playback, history, artists, customization, visualizer and styles](mod/client/modules/flow/) |
 | [Lyrics](mod/client/modules/lyrics.js) | [Karaoke, providers, floating window and styles](mod/client/modules/lyrics/) |
-| [Recommendations](mod/client/modules/reco.js) | [Mix generation and history](mod/client/modules/reco/) |
+| [Recommendations](mod/client/modules/reco.js) | [Mix generation, history, exclusions and playlist export](mod/client/modules/reco/) |
 | [Appearance](mod/client/modules/visuals.js) | [Home layout, drag controls and cover animation](mod/client/modules/visuals/) |
 
 Run `npm.cmd run build` after client-only edits. If you change the loader, run `.\install.ps1` and restart Deezer. Local builds record the current Git commit even if you have uncommitted changes.

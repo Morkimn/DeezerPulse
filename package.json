@@ -1,6 +1,6 @@
 {
   "name": "deezer-pulse",
-  "version": "2.7.2",
+  "version": "2.8.0",
   "description": "Модульный безопасный мод для Deezer Desktop с графическим эквалайзером, текстами LRCLIB, рекомендациями, оформлением и Discord Rich Presence",
   "private": false,
   "type": "module",
@@ -9,6 +9,7 @@
     "mod": "node mod/patcher.mjs",
     "build": "node mod/build.mjs",
     "install-mod": "node mod/patcher.mjs install",
+    "reinstall": "node mod/patcher.mjs install --relaunch",
     "update": "node mod/patcher.mjs update",
     "locale": "node ru-locale/locale.mjs",
     "rpc": "node discord-rpc/start.mjs",

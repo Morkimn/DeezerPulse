@@ -273,6 +273,34 @@ test("Flow+ quick controls share settings, persist on close and stay out of nati
   assert.equal(cd.getSetting("reco:discovery"), 35);
   assert.equal(cd.getSetting("reco:artistLimit"), 3);
   assert.equal(cd.getSetting("reco:infiniteWave"), true);
+  assert.match(flow._modalEl.innerHTML, /data-viz="waves"/);
+});
+
+test("Flow Customize modal switches visualizer mode and pulses the visualizer", () => {
+  const { cd, ctx, flow } = mixRuntime();
+  let pulsed = 0;
+  flow._pulseVisualizer = () => { pulsed++; };
+  ctx.document.body = { appendChild() {} };
+  const vizBtns = ["classic", "cloud", "live", "waves"].map(v => ({
+    dataset: { viz: v },
+    active: v === "cloud",
+    classList: { toggle(cls, on) { if (cls === "active") this.owner.active = on; } },
+    addEventListener(ev, fn) { this[ev] = fn; }
+  }));
+  vizBtns.forEach(b => { b.classList.owner = b; });
+  ctx.document.createElement = () => ({
+    remove() {},
+    addEventListener() {},
+    querySelector: sel => sel === "#cd-flow-genre-row" ? null : { addEventListener() {}, style: { setProperty() {} }, setAttribute() {} },
+    querySelectorAll: sel => sel === ".cd-flow-pal-opt[data-viz]" ? vizBtns : []
+  });
+  flow._openCustomize();
+  vizBtns[3].click();
+  assert.equal(cd.getSetting("flow:visualizer"), "waves");
+  assert.equal(vizBtns[3].active, true);
+  assert.equal(vizBtns[1].active, false);
+  assert.equal(pulsed, 1);
+  flow._closeCustomize();
 });
 
 test("native Flow wins over pending Flow+ startup and refill", async () => {
@@ -471,6 +499,51 @@ test("Flow keeps late artist results off a reopened page and shows track 25", as
   refreshClick();
   assert.equal(refreshCall.kind, "seed");
   assert.deepEqual(refreshCall.opts.seedArtist, { id: "11", name: "A" });
+});
+
+test("Flow sidebar item aligns icon, gap and typography to the native Home link", () => {
+  const { flow, ctx } = mixRuntime();
+  const vars = {};
+  const list = { getBoundingClientRect: () => ({ width: 220 }) };
+  const labelSpan = { nodeType: 1, tagName: "SPAN", getBoundingClientRect: () => ({ left: 48, width: 64 }) };
+  const textNode = { nodeType: 3, nodeValue: "Главная", parentElement: labelSpan };
+  labelSpan.childNodes = [textNode];
+  const sampleLi = {};
+  const sampleLink = {
+    isConnected: true,
+    parentElement: sampleLi,
+    closest: sel => sel === "li" ? sampleLi : null,
+    getBoundingClientRect: () => ({ left: 16, right: 212, width: 196, height: 40 }),
+    querySelector: sel => sel === "svg" ? { getBoundingClientRect: () => ({ left: 28, right: 48, width: 20, height: 20 }) } : null,
+    childNodes: [labelSpan]
+  };
+  ctx.document.createRange = () => ({
+    setStart() {}, setEnd() {},
+    getBoundingClientRect: () => ({ left: 56, width: 60 })
+  });
+  ctx.window.getComputedStyle = el => el === sampleLi
+    ? { marginTop: "0px", marginBottom: "4px" }
+    : el === labelSpan
+      ? { fontFamily: "Deezer, sans-serif", fontSize: "14px", fontWeight: "500", letterSpacing: "normal" }
+      : { paddingLeft: "12px", paddingRight: "12px", borderRadius: "999px" };
+  flow._navItem = {
+    isConnected: true,
+    parentElement: list,
+    classList: { toggle() {} },
+    style: { setProperty(k, v) { vars[k] = v; } },
+    getBoundingClientRect: () => ({ left: 12, right: 216, width: 204, height: 40 })
+  };
+  flow._sampleNavLink = sampleLink;
+  flow._syncSidebarCollapsed();
+  assert.equal(vars["--cd-nav-ml"], "4px");
+  assert.equal(vars["--cd-nav-mr"], "4px");
+  assert.equal(vars["--cd-nav-pl"], "12px");
+  assert.equal(vars["--cd-nav-gap"], "8px");
+  assert.equal(vars["--cd-nav-icon-w"], "20px");
+  assert.equal(vars["--cd-nav-h"], "40px");
+  assert.equal(vars["--cd-nav-fs"], "14px");
+  assert.equal(vars["--cd-nav-fw"], "500");
+  assert.equal(vars["--cd-nav-mb"], "4px");
 });
 
 test("Flow uses the player snapshot and replaces a failed WebGL canvas only once", () => {

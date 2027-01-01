@@ -303,7 +303,10 @@
   const RecoStore = {
     DB_NAME: "CleanDeezerReco",
     DB_VER: 1,
+    MAX_RECORDS: 5000,
     _dbPromise: null,
+    _writesSincePrune: 0,
+    _prunePromise: null,
 
     open() {
       if (this._dbPromise) return this._dbPromise;
@@ -330,12 +333,61 @@
 
     async add(record) {
       const db = await this.open();
-      return new Promise((resolve, reject) => {
+      await new Promise((resolve, reject) => {
         const tx = db.transaction("history", "readwrite");
         tx.objectStore("history").add(record);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
+      this._writesSincePrune = (this._writesSincePrune || 0) + 1;
+      if (this._writesSincePrune >= 50) {
+        this._writesSincePrune = 0;
+        this.prune().catch(() => {});
+      }
+    },
+
+    async prune(maxItems = this.MAX_RECORDS) {
+      if (this._prunePromise) return this._prunePromise;
+      const limit = Math.max(100, Number(maxItems) || this.MAX_RECORDS);
+      const run = (async () => {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction("history", "readwrite");
+          const store = tx.objectStore("history");
+          if (typeof store.delete !== "function") {
+            resolve(0);
+            return;
+          }
+          let removed = 0;
+          const req = store.getAll();
+          req.onsuccess = () => {
+            const rows = req.result || [];
+            const excess = rows.length - limit;
+            if (excess <= 0) return;
+            // Drop oldest non-like rows first so cloud_loved rows (which may have at === 0) are preserved.
+            const nonLikes = rows.filter((r) => r?.outcome !== "like").sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+            const likes = rows.filter((r) => r?.outcome === "like").sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+            const drop = nonLikes.length >= excess
+              ? nonLikes.slice(0, excess)
+              : nonLikes.concat(likes.slice(0, excess - nonLikes.length));
+            for (const row of drop) {
+              if (row?.uid !== undefined) {
+                store.delete(row.uid);
+                removed++;
+              }
+            }
+          };
+          req.onerror = () => reject(req.error);
+          tx.oncomplete = () => resolve(removed);
+          tx.onerror = () => reject(tx.error);
+        });
+      })();
+      this._prunePromise = run;
+      try {
+        return await run;
+      } finally {
+        if (this._prunePromise === run) this._prunePromise = null;
+      }
     },
 
     async all(maxItems = 2000) {

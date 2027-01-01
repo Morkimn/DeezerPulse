@@ -350,25 +350,29 @@ var srv=http.createServer(function(req,res){
       if(req.url==="/rpc-service"){
         var act=String(body.action||"");
         if(act!=="start"&&act!=="stop"&&act!=="restart"){res.writeHead(400);res.end();return;}
+        var rawAppId=String(body.appId||"").trim();
+        if(rawAppId&&!/^\\d{17,20}$/.test(rawAppId)){res.writeHead(400,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:false,error:"Некорректный Application ID (нужно 17–20 цифр)"}));return;}
         var projRoot=path.resolve(pluginsDir,"..","..");
         var rpcScript=path.join(projRoot,"discord-rpc","start.mjs");
         var nodeBin=(savedNodePath&&fs.existsSync(savedNodePath))?savedNodePath:(process.platform==="win32"?"node.exe":"node");
-        var runRpc=function(cmd,cb){
-          cp.execFile(nodeBin,[rpcScript,cmd],{cwd:projRoot,windowsHide:true,timeout:10000},function(err,out){
-            cb(!err,String(out||"").trim());
+        var runRpc=function(cmd,extraArgs,cb){
+          cp.execFile(nodeBin,[rpcScript,cmd].concat(extraArgs||[]),{cwd:projRoot,windowsHide:true,timeout:10000},function(err,out,errOut){
+            var lines=String(errOut||"").trim().split(/\\r?\\n/).map(function(l){return l.trim();}).filter(Boolean);
+            var errText=lines.find(function(l){return /^Error:/i.test(l);})||lines.find(function(l){return !/^at\\s/.test(l)&&!/^\\^+$/.test(l);})||(err?String(err.message||""):"");
+            cb(!err,String(out||"").trim(),errText.replace(/^Error:\\s*/i,"").trim());
           });
         };
         if(act==="restart"){
-          runRpc("stop",function(){
+          runRpc("stop",[],function(){
             setTimeout(function(){
-              runRpc("start",function(ok,out){
-                res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:ok,action:act,output:out}));
+              runRpc("start",rawAppId?["--app-id",rawAppId]:[],function(ok,out,errMsg){
+                res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:ok,action:act,output:out,error:ok?"":errMsg}));
               });
             },450);
           });
         }else{
-          runRpc(act,function(ok,out){
-            res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:ok,action:act,output:out}));
+          runRpc(act,act==="start"&&rawAppId?["--app-id",rawAppId]:[],function(ok,out,errMsg){
+            res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({ok:ok,action:act,output:out,error:ok?"":errMsg}));
           });
         }
         return;

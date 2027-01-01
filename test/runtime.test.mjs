@@ -142,6 +142,50 @@ test("RPC setup respects daemon publication preference", async () => {
   assert.equal(rpc.active, true);
 });
 
+test("RPC settings tab validates and forwards Application ID on start and surfaces bridge errors", async () => {
+  const { cd, ctx, mod } = runtime("discord-rpc");
+  const rpc = mod("discord-rpc");
+  rpc._CD = cd;
+  ctx.window.__CD_BRIDGE__ = { url: "http://127.0.0.1:1234", token: "tok" };
+  rpc._fetchStatus = async () => null;
+  const bridgeCalls = [];
+  const toasts = [];
+  cd.toast = msg => toasts.push(msg);
+  cd.bridge = async (path, opts) => {
+    bridgeCalls.push({ path, opts });
+    if (!opts.body.appId) return { ok: false, error: 'Сначала выполните настройку: npm.cmd run rpc -- setup --app-id "ВАШ_APPLICATION_ID"' };
+    return { ok: true, output: "started" };
+  };
+  const appInput = { value: "bad", focused: false, focus() { this.focused = true; } };
+  const errEl = { textContent: "", style: { display: "none" } };
+  const startBtn = { disabled: false, textContent: "", addEventListener(ev, fn) { this[ev] = fn; } };
+  const el = {
+    innerHTML: "",
+    querySelector(sel) {
+      if (sel === "#cd-rpc-app-id") return appInput;
+      if (sel === "#cd-rpc-err") return errEl;
+      if (sel === "#cd-rpc-start") return startBtn;
+      return null;
+    }
+  };
+  await rpc._render(el);
+  await startBtn.click({ currentTarget: startBtn });
+  assert.equal(bridgeCalls.length, 0);
+  assert.equal(appInput.focused, true);
+  assert.match(errEl.textContent, /17–20 цифр/);
+  appInput.value = "";
+  appInput.focused = false;
+  await startBtn.click({ currentTarget: startBtn });
+  assert.equal(bridgeCalls.length, 1);
+  assert.equal(appInput.focused, true);
+  assert.match(errEl.textContent, /Discord Developer Portal/);
+  appInput.value = "123456789012345678";
+  await startBtn.click({ currentTarget: startBtn });
+  assert.equal(bridgeCalls.length, 2);
+  assert.equal(bridgeCalls[1].opts.body.appId, "123456789012345678");
+  assert.match(toasts.at(-1), /запущен/);
+});
+
 test("auto-update waits for 1 hour of true OS and app idle while paused, and runs once", async () => {
   const { cd, st, mod } = runtime("system");
   const system = mod("system");
