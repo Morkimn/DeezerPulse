@@ -33,4 +33,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" mod/dist/bundle.js --title "DeezerPulse $env:GITHUB_REF_NAME" --notes-file release-notes.md
+          gh release create "$env:GITHUB_REF_NAME" DeezerPulse-Installer.bat --title "DeezerPulse $env:GITHUB_REF_NAME" --notes-file release-notes.md
