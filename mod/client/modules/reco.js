@@ -32,11 +32,13 @@
 
     matchesLanguage(track, language) {
       if (!language) return true;
-      const text = `${track?.title || ""} ${track?.artist || ""}`;
+      const title = String(track?.title || "");
+      const text = /\p{L}/u.test(title) ? title : String(track?.artist || "");
       const hasCyrillic = /[а-яё]/i.test(text);
       if (language === "ru") return hasCyrillic;
       if (language === "foreign") return !hasCyrillic;
       if (language === "instrumental") {
+        if (/\b(vocals?|feat|ft|lyrics)\b|с вокалом/i.test(title) && !/\binstrumental\b/i.test(title)) return false;
         if (track?.isInstrumental) return true;
         return /\b(instrumental|lo-?fi|ambient|piano|beat|beats|ost|soundtrack|orchestral|synthwave)\b/i.test(
           `${text} ${track?.album || ""} ${track?.reason || ""}`
@@ -67,13 +69,17 @@
           score: 0,
           plays: 0,
           skips: 0,
+          skipWeight: 0,
           likes: 0,
           dislikes: 0,
           lastAt: 0
         };
         t.score += w;
         if (r.outcome === "complete" || r.outcome === "partial") t.plays++;
-        if (r.outcome === "skip") t.skips++;
+        if (r.outcome === "skip") {
+          t.skips++;
+          t.skipWeight += decay;
+        }
         if (r.outcome === "like") t.likes++;
         if (r.outcome === "dislike") t.dislikes++;
         if ((Number(r.at) || 0) > t.lastAt) t.lastAt = Number(r.at) || 0;
@@ -124,6 +130,10 @@
       artistLimit = Math.max(2, Math.ceil(limit / 10)),
       filters = null,
       excludeIds = null,
+      previousTracks = [],
+      upcomingTracks = [],
+      relatedArtists = null,
+      balanceDiscovery = false,
       now = Date.now(),
       rnd = Math.random
     } = {}) {
@@ -140,6 +150,7 @@
         if (!id || blockedTracks.has(id) || (aid && blockedArtists.has(aid))) continue;
         if (excludeIds && excludeIds.has(id)) continue;
         if (session?.recentTrackIds?.has(id)) continue;
+        if (f.language === "instrumental" && !this.matchesLanguage(c, f.language)) continue;
 
         const tHist = profile?.tracks?.get(id);
         const aHist = aid ? profile?.artists?.get(aid) : null;
@@ -165,7 +176,7 @@
         } else if (tHist.dislikes > 0 && !isUnblocked && !isArtistUnblocked) {
           score -= 1.8;
         } else if (tHist.skips > tHist.plays) {
-          score -= 1.2;
+          score -= Math.min(3, 1.2 * (tHist.skipWeight ?? tHist.skips));
         } else {
           const daysAgo = (now - tHist.lastAt) / (24 * 60 * 60 * 1000);
           score += Math.min(0.8, daysAgo / 14) * (1 - effDiscovery * 0.5);
@@ -219,40 +230,63 @@
 
       const pool = [...seen.values()].sort((a, b) => b.score - a.score);
 
-      // Diversity re-rank: avoid consecutive same artist and cap per-artist tracks
+      // Keep the artist limit across refills, including the last 29 queued tracks.
       const picked = [];
-      const artistCounts = new Map();
+      const recent = previousTracks.slice(-29).map(t => String(t.artistId || ""));
+      let discoveries = 0;
       const maxPerArtist = Math.max(1, Math.min(10, Number(artistLimit) || 3));
 
       while (picked.length < limit && pool.length > 0) {
         let chosenIdx = -1;
-        const lastArtist = picked[picked.length - 1]?.artistId || "";
-        const prevArtist = picked[picked.length - 2]?.artistId || "";
+        const lastArtist = recent.at(-1);
+        const prevArtist = recent.at(-2);
+        const wantNew = discoveries < Math.round((picked.length + 1) * effDiscovery);
+        const artistCounts = new Map();
+        for (const id of recent) artistCounts.set(id, (artistCounts.get(id) || 0) + 1);
+        // A mid-queue insertion must also fit windows extending into the old queue.
+        if (upcomingTracks.length) {
+          const windowCounts = new Map(artistCounts);
+          for (let j = 0; j < Math.min(29, upcomingTracks.length); j++) {
+            const leaving = recent[recent.length - 29 + j];
+            if (leaving) windowCounts.set(leaving, windowCounts.get(leaving) - 1);
+            const entering = String(upcomingTracks[j].artistId || "");
+            const count = (windowCounts.get(entering) || 0) + 1;
+            windowCounts.set(entering, count);
+            artistCounts.set(entering, Math.max(count, artistCounts.get(entering) || 0));
+          }
+        }
+        let bestPriority = Infinity;
+        let bestScore = -Infinity;
 
         for (let i = 0; i < pool.length; i++) {
           const cand = pool[i];
           const aid = cand.artistId;
           const cnt = aid ? artistCounts.get(aid) || 0 : 0;
           if (aid && cnt >= maxPerArtist) continue;
-          if (aid && (aid === lastArtist || aid === prevArtist)) continue;
-          chosenIdx = i;
-          break;
+          // Prefer older tracks in rediscover. Keep score order within each group.
+          const history = profile?.tracks?.get(cand.id);
+          const matchesTarget = wantNew ? !history : history?.score > 0;
+          let priority = cand.oldEnough === false ? 8 : 0;
+          if (aid && aid === lastArtist) priority += 4;
+          else if (aid && aid === prevArtist) priority += 2;
+          if (balanceDiscovery && !matchesTarget) priority++;
+          if (priority > bestPriority) continue;
+          const related = relatedArtists?.get(lastArtist)?.has(aid) || relatedArtists?.get(aid)?.has(lastArtist);
+          const score = cand.score + (related ? 0.3 : 0);
+          if (priority < bestPriority || score > bestScore) {
+            bestPriority = priority;
+            bestScore = score;
+            chosenIdx = i;
+            if (!priority && (related || !relatedArtists?.size)) break;
+          }
         }
-
-        if (chosenIdx === -1) {
-          chosenIdx = pool.findIndex(c => c.artistId !== lastArtist && (artistCounts.get(c.artistId) || 0) < maxPerArtist);
-        }
-        if (chosenIdx === -1) {
-          // No other artist remains below the cap.
-          chosenIdx = pool.findIndex((c) => !c.artistId || (artistCounts.get(c.artistId) || 0) < maxPerArtist);
-          if (chosenIdx === -1) break;
-        }
+        if (chosenIdx === -1) break;
 
         const [item] = pool.splice(chosenIdx, 1);
         picked.push(item);
-        if (item.artistId) {
-          artistCounts.set(item.artistId, (artistCounts.get(item.artistId) || 0) + 1);
-        }
+        if (!profile?.tracks?.has(item.id)) discoveries++;
+        recent.push(item.artistId);
+        if (recent.length > 29) recent.shift();
       }
 
       return picked;

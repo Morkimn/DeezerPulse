@@ -3,6 +3,100 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { runtime, mixRuntime } from "./helpers/runtime.mjs";
 
+test("Flow+ keeps the seed and artist cap when the radio moves to another artist", async () => {
+  const { cd, reco, st } = mixRuntime();
+  const requests = [];
+  cd.dz.play = cd.dz.queue = () => true;
+  cd.net.json = async url => {
+    if (!url.includes("/radio")) return { data: [] };
+    requests.push(url);
+    return { data: Array.from({ length: 8 }, (_, i) => ({
+      id: 100 + i, title: "Song", artist: { id: 22, name: "B" }
+    })) };
+  };
+  await reco.generateMix("seed", { seedArtist: { id: 11, name: "A" } });
+  st.song = { id: reco._lastMix.tracks[0].id, artistId: "22", artist: "B" };
+  await reco.generateMix("seed", { append: true });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(url => url.includes("/artist/11/")));
+  assert.equal(reco._lastMix.tracks.length, 3);
+});
+
+test("Flow+ allows an artist back after 29 intervening tracks", () => {
+  const engine = runtime("reco").ctx.window.CleanDeezerRecoEngine;
+  const previousTracks = Array.from({ length: 29 }, (_, i) => ({ artistId: String(i + 1) }));
+  const ranked = engine.rankCandidates([
+    { id: "a", artistId: "1", baseScore: 10 }, { id: "b", artistId: "30" }
+  ], { previousTracks, artistLimit: 1 });
+  assert.deepEqual(Array.from(ranked, t => t.id), ["b", "a"]);
+});
+
+test("Flow+ respects both sides of an insertion and favors related artists on close scores", () => {
+  const engine = runtime("reco").ctx.window.CleanDeezerRecoEngine;
+  const ranked = engine.rankCandidates([
+    { id: "1", artistId: "B", baseScore: 5 },
+    { id: "2", artistId: "C", baseScore: 1.1 },
+    { id: "3", artistId: "D", baseScore: 1 }
+  ], {
+    previousTracks: [{ artistId: "A" }, { artistId: "X" }],
+    upcomingTracks: [{ artistId: "B" }, { artistId: "B" }],
+    relatedArtists: new Map([["X", new Set(["D"])]]),
+    artistLimit: 2, rnd: () => 0.5
+  });
+  assert.deepEqual(Array.from(ranked, t => t.id), ["3", "2"]);
+});
+
+test("repeated skips weigh more and fade over time", () => {
+  const engine = runtime("reco").ctx.window.CleanDeezerRecoEngine;
+  const now = Date.now();
+  const skip = (trackId, age) => ({ trackId, outcome: "skip", at: now - age * engine.HALF_LIFE_MS });
+  const profile = engine.buildProfile([skip("a", 0), skip("a", 0), skip("b", 0), skip("c", 2)], now);
+  const ranked = engine.rankCandidates(["a", "b", "c"].map(id => ({ id })), { profile, now, rnd: () => 0.5 });
+  assert.deepEqual(Array.from(ranked, t => t.id), ["c", "b", "a"]);
+});
+
+test("rediscover puts a week-old listen ahead of yesterday's repeats", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  cd.dz.play = () => true;
+  for (let i = 1; i <= 30; i++) {
+    for (const days of [1, 2, 3]) rows.push({
+      trackId: i, artistId: i, at: Date.now() - days * 86400000, outcome: "complete"
+    });
+  }
+  rows.push({ trackId: 99, artistId: 99, at: Date.now() - 9 * 86400000, outcome: "complete" });
+  await reco.generateMix("rediscover");
+  assert.equal(reco._lastMix.tracks[0].id, "99");
+  assert.equal(reco._lastMix.tracks.length, 30);
+});
+
+test("Flow+ balances discoveries when possible and fills a sparse queue", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  cd.dz.play = () => true;
+  const data = Array.from({ length: 30 }, (_, i) => ({ id: i + 100, artist: { id: i + 100 } }));
+  cd.net.json = async url => ({ data: url.includes("/radio") ? data : [] });
+  for (let i = 1; i <= 30; i++) rows.push({ trackId: i, artistId: i, outcome: "like", at: Date.now() });
+  for (const percent of [0, 40, 100]) {
+    cd.setSetting("reco:discovery", percent);
+    await reco.generateMix("foryou");
+    const tracks = reco._lastMix.tracks;
+    assert.equal(tracks.length, 30);
+    assert.equal(tracks.filter(t => Number(t.id) >= 100).length, percent * 30 / 100);
+  }
+  data.length = 2;
+  await reco.generateMix("foryou");
+  assert.equal(reco._lastMix.tracks.length, 30);
+});
+
+test("instrumental excludes unmarked tracks and explicit vocal versions", () => {
+  const engine = runtime("reco").ctx.window.CleanDeezerRecoEngine;
+  assert.equal(engine.matchesLanguage({ title: "Yesterday", artist: "Артист" }, "ru"), false);
+  const ranked = engine.rankCandidates([
+    { id: 1, title: "Yesterday" }, { id: 2, title: "Yesterday (Instrumental)" },
+    { id: 3, title: "Yesterday (Vocal Mix)", isInstrumental: true }
+  ], { filters: { language: "instrumental" } });
+  assert.deepEqual(Array.from(ranked, t => t.id), ["2"]);
+});
+
 test("dislike works without an initialized recommendation module", () => {
   const { cd, mod } = runtime("player-controls", "reco");
   const controls = mod("player-controls");

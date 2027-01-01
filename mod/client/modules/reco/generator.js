@@ -129,7 +129,7 @@
         s.consecutiveSkips = 0;
         if (!silent) CD?.toast("Flow+: подбираем больше любимых треков");
         if (regenerate && this._flowPlusActive) {
-          return this.generateMix(this._lastKind || "foryou", { silent: true });
+          return this.generateMix(this._lastKind || "foryou", { silent: true, seedArtist: this._lastMix?.seedArtist });
         }
         return true;
       }
@@ -277,6 +277,10 @@
         const favoriteArtists = new Set(favArtistsList.map((a) => String(a?.id || "")).filter(Boolean));
         const discovery = Math.max(0, Math.min(100, Number(CD.getSetting("reco:discovery", 35)))) / 100;
         const currentSong = CD.dz.state()?.song || null;
+        const anchor = kind === "seed"
+          ? seedArtist || (append && this._lastMix?.seedArtist) ||
+            (currentSong?.artistId ? { id: currentSong.artistId, name: currentSong.artist } : null)
+          : null;
 
         const candidates = [];
 
@@ -295,15 +299,14 @@
               cover: t.cover,
               duration: t.duration,
               reason: oldEnough ? "Давно не слушал" : "Часто дослушиваешь",
+              oldEnough,
               baseScore: t.score + (oldEnough ? 1.5 : 0.2)
             });
           }
         } else {
           let seeds = [];
-          if (seedArtist?.id) {
-            seeds = [{ id: String(seedArtist.id), name: String(seedArtist.name || ""), score: 6 }];
-          } else if (kind === "seed" && currentSong?.artistId) {
-            seeds = [{ id: currentSong.artistId, name: currentSong.artist, score: 5 }];
+          if (anchor?.id && !blocked.artists.has(String(anchor.id))) {
+            seeds = [{ id: String(anchor.id), name: String(anchor.name || ""), score: 6 }];
           } else {
             seeds = this._pickClusterSeeds(profile, blocked, session, favArtistsList, 5);
             if (!seeds.length && currentSong?.artistId) {
@@ -324,7 +327,9 @@
             const lovedCands = [...profile.tracks.values()]
               .filter((t) => (t.likes > 0 || t.score >= 2.2) && t.dislikes === 0 && (t.plays === 0 || now - t.lastAt > minAgeMs))
               .sort((a, b) => b.score - a.score)
-              .slice(0, session.favoriteBoost ? 24 : 12);
+              .filter(t => kind !== "seed" || String(t.artistId) === String(anchor?.id))
+              .filter(t => !append || !this._flowPlusIds.has(t.id))
+              .slice(0, 60);
             for (const t of lovedCands) {
               candidates.push({
                 id: t.id,
@@ -440,7 +445,14 @@
         const effectiveDiscovery = kind === "discovery" ? Math.max(0.75, discovery) : discovery;
         if (!current()) return;
         const excludeIds = append && this._flowPlusIds ? new Set(this._flowPlusIds) : null;
+        const previous = append ? this._lastMix.tracks : [];
+        const curId = String(CD.dz.state()?.song?.id || "");
+        const splitAt = insertNext ? previous.findIndex(t => String(t.id) === curId) + 1 : previous.length;
         const tracks = RecoEngine.rankCandidates(candidates, {
+          previousTracks: previous.slice(0, splitAt),
+          upcomingTracks: previous.slice(splitAt, splitAt + 29),
+          relatedArtists: this._artistRelated,
+          balanceDiscovery: kind === "foryou" || kind === "discovery",
           artistLimit: CD.getSetting("reco:artistLimit", 3),
           profile,
           blockedTracks: this._getBlocked().tracks,
@@ -470,19 +482,19 @@
           if (queued) {
             let nextTracks;
             if (insertNext) {
-              const curId = String(CD.dz.state()?.song?.id || "");
-              const curPos = this._lastMix.tracks.findIndex((t) => String(t.id) === curId);
-              const splitAt = curPos >= 0 ? curPos + 1 : 0;
+              const overflow = Math.max(0, previous.length + tracks.length - 60);
+              const start = Math.min(overflow, Math.max(0, splitAt - 30));
               nextTracks = [
-                ...this._lastMix.tracks.slice(0, splitAt),
+                ...previous.slice(start, splitAt),
                 ...tracks,
-                ...this._lastMix.tracks.slice(splitAt)
+                ...previous.slice(splitAt)
               ].slice(0, 60);
             } else {
               nextTracks = [...this._lastMix.tracks, ...tracks].slice(-60);
             }
             this._lastMix = {
               kind,
+              seedArtist: anchor,
               at: Date.now(),
               filters: activeFilters,
               tracks: nextTracks
@@ -491,7 +503,7 @@
             CD.emit("reco:mix-updated", this._lastMix);
           }
         } else {
-          this._lastMix = { kind, at: Date.now(), filters: activeFilters, tracks };
+          this._lastMix = { kind, seedArtist: anchor, at: Date.now(), filters: activeFilters, tracks };
           this._flowPlusIds = new Set(ids);
           if (CD.dz.play(ids, 0)) {
             this._flowPlusActive = true;
