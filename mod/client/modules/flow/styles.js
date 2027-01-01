@@ -1040,6 +1040,155 @@
           cursor: pointer;
         }
         .cd-flow-apply-btn:hover { background: #b152ff; }
+
+        /* Light theme overrides */
+        body.cd-light-theme .cd-flow-nav-link:hover {
+          background: rgba(16, 16, 24, 0.06);
+        }
+        body.cd-light-theme .cd-flow-nav-item.cd-flow-nav-active .cd-flow-nav-link {
+          background: rgba(162, 56, 255, 0.12);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-nav-item.cd-flow-nav-active .cd-flow-nav-icon {
+          color: #9333ea;
+        }
+        body.cd-light-theme.cd-flow-open [data-cd-flow-nav-list="1"] > :not(#cd-sidebar-flow-item):hover {
+          background: rgba(16, 16, 24, 0.06) !important;
+        }
+        body.cd-light-theme.cd-flow-open [data-cd-flow-nav-list="1"] > :not(#cd-sidebar-flow-item) svg,
+        body.cd-light-theme.cd-flow-open [data-cd-flow-nav-list="1"] > :not(#cd-sidebar-flow-item) svg path {
+          color: rgba(22, 22, 26, 0.78) !important;
+          fill: currentColor !important;
+        }
+        body.cd-light-theme .cd-flow-page {
+          --cd-text: #16161a;
+          --cd-muted: #5a5a68;
+          --cd-card: #f5f5f8;
+          --cd-surface-2: #ececf2;
+          --cd-line: rgba(16, 16, 24, 0.12);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-seg {
+          background: rgba(255, 255, 255, 0.88);
+          border-color: rgba(16, 16, 24, 0.14);
+          box-shadow: 0 2px 10px rgba(16, 16, 24, 0.08);
+        }
+        body.cd-light-theme .cd-flow-seg-btn { color: rgba(22, 22, 26, 0.72); }
+        body.cd-light-theme .cd-flow-seg-btn:hover { color: #16161a; }
+        body.cd-light-theme .cd-flow-seg-btn.active { color: #ffffff; }
+        body.cd-light-theme .cd-flow-help-btn {
+          background: rgba(255, 255, 255, 0.9);
+          border-color: rgba(16, 16, 24, 0.16);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-help-tip {
+          background: #ffffff;
+          border-color: rgba(16, 16, 24, 0.14);
+          color: #16161a;
+          box-shadow: 0 14px 36px rgba(16, 16, 24, 0.16);
+        }
+        body.cd-light-theme .cd-flow-icon-btn {
+          background: rgba(255, 255, 255, 0.88);
+          border-color: rgba(16, 16, 24, 0.14);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-icon-btn:hover {
+          background: #ececf2;
+          border-color: rgba(162, 56, 255, 0.4);
+        }
+        body.cd-light-theme .cd-flow-pill {
+          background: #f3f3f7;
+          border-color: rgba(16, 16, 24, 0.12);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-pill:hover {
+          background: rgba(162, 56, 255, 0.12);
+          border-color: rgba(162, 56, 255, 0.45);
+        }
+        body.cd-light-theme .cd-flow-pill.active {
+          background: rgba(162, 56, 255, 0.16);
+          border-color: #a238ff;
+          color: #5b18b8;
+        }
+        body.cd-light-theme .cd-flow-shortcut {
+          background: #f5f5f8;
+          border-color: rgba(16, 16, 24, 0.1);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-shortcut:hover {
+          background: #ececf3;
+          border-color: rgba(162, 56, 255, 0.35);
+        }
+        body.cd-light-theme .cd-flow-sc-clock {
+          background: rgba(16, 16, 24, 0.08);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-artist-card { background: #f5f5f8; }
+        body.cd-light-theme .cd-flow-artist-card:hover { background: #ececf3; }
+        body.cd-light-theme .cd-flow-skel-line { background: rgba(16, 16, 24, 0.08); }
+        body.cd-light-theme .cd-flow-badge {
+          background: rgba(162, 56, 255, 0.14);
+          color: #7c22d8;
+        }
+        body.cd-light-theme .cd-flow-q-row:hover { background: rgba(16, 16, 24, 0.05); }
+        body.cd-light-theme .cd-flow-q-img,
+        body.cd-light-theme .cd-flow-cover { background: rgba(16, 16, 24, 0.08); }
+        body.cd-light-theme .cd-flow-act-btn.danger:hover { color: #b91c1c; }
+        body.cd-light-theme .cd-flow-modal-backdrop { background: rgba(16, 16, 24, 0.36); }
+        body.cd-light-theme .cd-flow-modal {
+          background: #ffffff;
+          color: #16161a;
+          border-color: rgba(16, 16, 24, 0.12);
+          box-shadow: 0 24px 60px rgba(16, 16, 24, 0.18);
+        }
+        body.cd-light-theme .cd-flow-round-btn {
+          background: rgba(16, 16, 24, 0.06);
+          border-color: rgba(16, 16, 24, 0.12);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-round-btn:hover { background: rgba(16, 16, 24, 0.12); }
+        body.cd-light-theme .cd-flow-sec-label { color: #5a5a68; }
+        body.cd-light-theme .cd-flow-chip,
+        body.cd-light-theme .cd-flow-char-card {
+          background: #f2f2f7;
+          border-color: rgba(16, 16, 24, 0.1);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-chip:hover,
+        body.cd-light-theme .cd-flow-char-card:hover { background: #e7e7f0; }
+        body.cd-light-theme .cd-flow-chip.active {
+          background: #a238ff;
+          border-color: #a238ff;
+          color: #ffffff;
+        }
+        body.cd-light-theme .cd-flow-char-card.active {
+          background: rgba(162, 56, 255, 0.14);
+          border-color: #a238ff;
+          color: #5b18b8;
+        }
+        body.cd-light-theme .cd-flow-mood-btn { color: #16161a; }
+        body.cd-light-theme .cd-flow-mood-btn.active .cd-flow-mood-orb {
+          box-shadow: 0 0 0 3px #ffffff, 0 0 0 5px #a238ff;
+        }
+        body.cd-light-theme .cd-flow-pal-inline,
+        body.cd-light-theme .cd-flow-genre-picker {
+          background: #f5f5f8;
+          border-color: rgba(16, 16, 24, 0.1);
+        }
+        body.cd-light-theme .cd-flow-pal-lbl { color: #454552; }
+        body.cd-light-theme .cd-flow-pal-seg {
+          background: #e6e6ee;
+          border-color: rgba(16, 16, 24, 0.1);
+        }
+        body.cd-light-theme .cd-flow-pal-opt { color: #454552; }
+        body.cd-light-theme .cd-flow-pal-opt.active { color: #ffffff; }
+        body.cd-light-theme .cd-flow-chip-add { border-color: rgba(16, 16, 24, 0.24); }
+        body.cd-light-theme .cd-flow-genre-search {
+          background: #ffffff;
+          border-color: rgba(16, 16, 24, 0.16);
+          color: #16161a;
+        }
+        body.cd-light-theme .cd-flow-modal-foot { border-top-color: rgba(16, 16, 24, 0.1); }
         `
       );
     }

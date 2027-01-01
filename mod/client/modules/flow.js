@@ -289,6 +289,7 @@
       this._isOpen = true;
       host.classList.add("cd-flow-host-active");
       document.body?.classList.add("cd-flow-open");
+      this._CD.syncTheme?.();
 
       if (!this._pageEl || !this._pageEl.isConnected) {
         const page = document.createElement("div");

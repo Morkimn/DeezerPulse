@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.2
+
+### Fixed
+
+- Fixed broken light theme on the Flow / Flow+ page and sidebar: `syncTheme()` now toggles `body.cd-light-theme` (and `.cd-light` on `#cd-dislike-menu`), `flow.open()` syncs theme immediately, and Flow styles now include complete light-theme overrides for sidebar navigation, pills, shortcuts, cards, queue rows, and the Customize modal.
+
+### Development
+
+- Added `AGENTS.md` with SemVer release versioning rules and release checklist.
+
 ## 2.7.1
 
 ### Added

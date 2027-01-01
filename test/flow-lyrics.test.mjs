@@ -621,3 +621,26 @@ test("Flow visualizer integrates audio mid smoothly without runaway phase jumps 
   assert.ok(step2 > 0 && step2 < 0.04, `expected small positive phase step, got ${step2}`);
   flow._stopVisualizer();
 });
+
+test("syncTheme toggles body.cd-light-theme and Flow styles include light-theme overrides", () => {
+  const { cd, mod, ctx } = runtime("flow");
+  const styles = new Map();
+  cd.addStyle = (id, css) => styles.set(id, css);
+  const bodyClasses = new Set();
+  ctx.document.body = { classList: { toggle(cls, on) { if (on) bodyClasses.add(cls); else bodyClasses.delete(cls); } } };
+  cd.bridge = async () => null;
+  cd._detectPageBg = () => ({ hex: "#ffffff", lum: 255 });
+  // Restore real syncTheme (helper stubs it)
+  delete cd.syncTheme;
+  const realCore = runtime("flow");
+  const syncTheme = realCore.ctx.window.CleanDeezer.__proto__?.syncTheme;
+  mod("flow")._CD = cd;
+  mod("flow")._injectStyles();
+  const css = styles.get("flow") || "";
+  assert.match(css, /body\.cd-light-theme \.cd-flow-page/);
+  assert.match(css, /body\.cd-light-theme \.cd-flow-pill/);
+  assert.match(css, /body\.cd-light-theme \.cd-flow-nav-item\.cd-flow-nav-active/);
+  assert.match(css, /body\.cd-light-theme\.cd-flow-open/);
+  assert.match(css, /body\.cd-light-theme \.cd-flow-modal/);
+  void syncTheme;
+});

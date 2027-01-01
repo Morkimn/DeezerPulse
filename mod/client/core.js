@@ -48,7 +48,7 @@
   }
 
   const CD = (window.CleanDeezer = {
-    version: window.__CLEAN_DEEZER_VERSION__ || "2.7.1",
+    version: window.__CLEAN_DEEZER_VERSION__ || "2.7.2",
     revision: window.__CLEAN_DEEZER_REVISION__ || "",
 
     volume: {
@@ -669,9 +669,11 @@
     syncTheme() {
       const info = this._detectPageBg();
       const light = Boolean(info && info.lum > 140);
+      document.body?.classList?.toggle("cd-light-theme", light);
       document.getElementById("cd-panel-backdrop")?.classList.toggle("cd-light", light);
       document.getElementById("cd-toast-host")?.classList.toggle("cd-light", light);
       document.getElementById("cd-pl-sort")?.classList.toggle("cd-light", light);
+      document.getElementById("cd-dislike-menu")?.classList.toggle("cd-light", light);
 
       const bg = this._lyricsOpen ? "#0e0e10" : (info?.hex || (light ? "#ffffff" : "#121216"));
       const fg = this._lyricsOpen ? "#ededed" : (light ? "#16161a" : "#ededed");
