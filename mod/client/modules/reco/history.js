@@ -28,7 +28,12 @@
       const res = await reqPromise;
       if (!res.ok) return null;
       const json = await res.json().catch(() => null);
-      if (this._hasGwError(json)) return null;
+      if (this._hasGwError(json)) {
+        if (method === "playlist.getSongs" && (json?.error?.PLAYLIST_NOT_FOUND || json?.errors?.PLAYLIST_NOT_FOUND)) {
+          return { playlistNotFound: true };
+        }
+        return null;
+      }
       return json?.results ?? null;
     },
 

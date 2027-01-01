@@ -68,6 +68,7 @@
           duration: Number(r.duration) || 0,
           score: 0,
           plays: 0,
+          playWeight: 0,
           skips: 0,
           skipWeight: 0,
           likes: 0,
@@ -75,7 +76,10 @@
           lastAt: 0
         };
         t.score += w;
-        if (r.outcome === "complete" || r.outcome === "partial") t.plays++;
+        if (r.outcome === "complete" || r.outcome === "partial") {
+          t.plays++;
+          t.playWeight += decay;
+        }
         if (r.outcome === "skip") {
           t.skips++;
           t.skipWeight += decay;
@@ -175,7 +179,7 @@
           score += effDiscovery * 0.7;
         } else if (tHist.dislikes > 0 && !isUnblocked && !isArtistUnblocked) {
           score -= 1.8;
-        } else if (tHist.skips > tHist.plays) {
+        } else if ((tHist.skipWeight ?? tHist.skips) > (tHist.playWeight ?? tHist.plays)) {
           score -= Math.min(3, 1.2 * (tHist.skipWeight ?? tHist.skips));
         } else {
           const daysAgo = (now - tHist.lastAt) / (24 * 60 * 60 * 1000);
@@ -443,6 +447,9 @@
       this._run = null;
       this._busy = false;
       this._cloudSyncBusy = false;
+      this._playlistSaveBusy = false;
+      this._pendingAutoExport = null;
+      this._playingMix = null;
       this._pollTimer?.();
       if (this._cloudSyncTimer) clearTimeout(this._cloudSyncTimer);
       this._cloudSyncTimer = null;
@@ -601,8 +608,27 @@
         { key: "reco:artistLimit", type: "range", label: "Максимум треков одного артиста", min: 1, max: 10, step: 1, default: 3 },
         { key: "reco:infiniteWave", type: "toggle", label: "Бесконечный поток Flow+", hint: "Автоматически добавлять новые треки в очередь, когда до конца микса остаётся 3 песни", default: true },
         { key: "reco:cloudSync", type: "toggle", label: "Синхронизация истории с аккаунтом Deezer", hint: "Подтягивает прослушивания с телефона и других устройств, а также любимые треки", default: true },
+        { key: "reco:autoExportPlaylist", type: "toggle", label: "Автосохранение Flow+ в плейлист для телефона", hint: "Автоматически обновлять приватный плейлист «Flow+ Mix» в аккаунте Deezer при запуске нового микса Flow+", default: false },
         { key: "flow:openOnStart", type: "toggle", label: "Открывать вкладку Flow при запуске", hint: "Отключите, чтобы при старте открывалась стандартная Главная Deezer", default: true }
       ]);
+      const savedPl = this.getExportedPlaylist?.();
+      if (savedPl) {
+        const plRow = document.createElement("div");
+        plRow.className = "cd-row";
+        plRow.style.marginTop = "10px";
+        const timeStr = savedPl.updatedAt
+          ? new Date(savedPl.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "";
+        plRow.innerHTML = `
+          <div class="cd-muted" style="font-size:12px">Плейлист для телефона: «${CD.esc(savedPl.title)}» (${savedPl.count} треков${timeStr ? " · " + timeStr : ""})</div>
+          <button type="button" class="cd-btn secondary" style="height:28px;padding:0 10px" id="cd-open-export-pl">Открыть</button>
+        `;
+        plRow.querySelector("#cd-open-export-pl").addEventListener("click", () => {
+          CD.closePanel?.();
+          this.openExportedPlaylist?.();
+        });
+        topCard.appendChild(plRow);
+      }
       const lastBlock = CD.getSetting("reco:lastBlock", null);
       if (lastBlock) {
         const undo = document.createElement("button");
@@ -638,7 +664,16 @@
       if (this._lastMix?.tracks?.length) {
         const listCard = document.createElement("div");
         listCard.className = "cd-card";
-        listCard.innerHTML = `<div class="cd-card-title" style="margin-bottom:8px">Последний собранный микс (${this._lastMix.tracks.length} треков)</div>`;
+        const savingPl = Boolean(this._playlistSaveBusy);
+        listCard.innerHTML = `
+          <div class="cd-row" style="margin-bottom:8px;gap:8px;flex-wrap:wrap">
+            <div class="cd-card-title">Последний собранный микс (${this._lastMix.tracks.length} треков)</div>
+            <button type="button" class="cd-btn secondary" id="cd-mix-save-pl" style="height:28px;padding:0 10px" ${savingPl ? "disabled" : ""}>${savingPl ? "Сохраняем…" : (savedPl ? `↻ В «${CD.esc(savedPl.title)}»` : "+ В плейлист Deezer")}</button>
+          </div>
+        `;
+        listCard.querySelector("#cd-mix-save-pl").addEventListener("click", (e) => {
+          this.saveMixToPlaylist?.({ createNew: Boolean(e.shiftKey) });
+        });
         for (const [idx, t] of this._lastMix.tracks.entries()) {
           const row = document.createElement("div");
           row.className = "cd-row";

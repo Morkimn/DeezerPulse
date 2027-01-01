@@ -15,6 +15,8 @@
     _mixOff: null,
     _busyOff: null,
     _filterOff: null,
+    _playlistSavingOff: null,
+    _playlistSavedOff: null,
     _onPopState: null,
     _onDocClick: null,
     _bootTimers: null,
@@ -52,6 +54,18 @@
       this._syncOff = CD.on("reco:history-synced", () => {
         if (this._isOpen) {
           this._refreshLowerBlocks();
+        }
+      });
+      this._playlistSavingOff = CD.on("reco:playlist-saving", () => {
+        if (this._isOpen) {
+          this._syncDynamicUi();
+          this._renderQueue();
+        }
+      });
+      this._playlistSavedOff = CD.on("reco:playlist-saved", () => {
+        if (this._isOpen) {
+          this._syncDynamicUi();
+          this._renderQueue();
         }
       });
 
@@ -97,9 +111,12 @@
       this._busyOff?.();
       this._filterOff?.();
       this._syncOff?.();
+      this._playlistSavingOff?.();
+      this._playlistSavedOff?.();
       if (this._onPopState) window.removeEventListener?.("popstate", this._onPopState);
       if (this._onDocClick) document.removeEventListener?.("click", this._onDocClick, true);
       this._domOff = this._stateOff = this._trackOff = this._mixOff = this._busyOff = this._filterOff = this._syncOff = null;
+      this._playlistSavingOff = this._playlistSavedOff = null;
       this._onPopState = this._onDocClick = null;
       this._sbResizeObs?.disconnect?.();
       this._sbResizeObs = null;
@@ -364,6 +381,22 @@
                   </div>
                 </div>
               </div>
+              <div class="cd-flow-hero-actions" id="cd-flow-hero-actions">
+                <button type="button" class="cd-flow-icon-btn" id="cd-flow-hero-save-pl" title="Сохранить подборку Flow+ в приватный плейлист Deezer для телефона">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="8" y1="6" x2="21" y2="6"></line>
+                    <line x1="8" y1="12" x2="21" y2="12"></line>
+                    <line x1="8" y1="18" x2="15" y2="18"></line>
+                    <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                    <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                    <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                    <line x1="19" y1="15" x2="19" y2="21"></line>
+                    <line x1="16" y1="18" x2="22" y2="18"></line>
+                  </svg>
+                  <span id="cd-flow-hero-save-pl-lbl">В плейлист</span>
+                </button>
+                <button type="button" class="cd-flow-icon-btn" id="cd-flow-hero-open-pl" style="display:none" title="Открыть сохранённый плейлист Flow+ Mix в Deezer">↗</button>
+              </div>
             </div>
             <div class="cd-flow-hero-center">
               <button type="button" class="cd-flow-play-cta" id="cd-flow-play-cta">
@@ -415,6 +448,17 @@
 
       page.querySelector("#cd-flow-play-cta").addEventListener("click", () => this._onHeroPlayClick());
       page.querySelector("#cd-flow-cfg-btn").addEventListener("click", () => this._openCustomize?.());
+      page.querySelector("#cd-flow-hero-save-pl")?.addEventListener("click", (e) => {
+        const reco = this._CD.modules.get("reco");
+        if (!reco?.active) {
+          this._CD.toast("Модуль Flow+ отключён");
+          return;
+        }
+        reco.saveMixToPlaylist?.({ createNew: Boolean(e.shiftKey), generateIfEmpty: true });
+      });
+      page.querySelector("#cd-flow-hero-open-pl")?.addEventListener("click", () => {
+        this._CD.modules.get("reco")?.openExportedPlaylist?.();
+      });
 
       page.querySelectorAll("#cd-flow-native-pills button[data-mood]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -470,8 +514,26 @@
       const iconEl = page.querySelector("#cd-flow-play-icon");
       const subEl = page.querySelector("#cd-flow-subtitle");
       const dotEl = page.querySelector("#cd-flow-cfg-dot");
+      const heroSaveBtn = page.querySelector("#cd-flow-hero-save-pl");
+      const heroSaveLbl = page.querySelector("#cd-flow-hero-save-pl-lbl");
+      const heroOpenBtn = page.querySelector("#cd-flow-hero-open-pl");
 
       if (iconEl) iconEl.textContent = busy ? "…" : (isPlayingActive ? "⏸" : "▶");
+      if (heroSaveBtn) {
+        const savingPl = Boolean(reco?._playlistSaveBusy);
+        const savedPl = reco?.getExportedPlaylist?.() || null;
+        heroSaveBtn.disabled = savingPl;
+        if (heroSaveLbl) {
+          heroSaveLbl.textContent = savingPl ? "Сохраняем…" : (savedPl ? `В «${savedPl.title}»` : "В плейлист");
+        }
+        heroSaveBtn.title = savedPl
+          ? `Обновить приватный плейлист «${savedPl.title}» для телефона (Shift+клик — создать новый)`
+          : "Собрать и сохранить подборку Flow+ в приватный плейлист Deezer для телефона";
+        if (heroOpenBtn) {
+          heroOpenBtn.style.display = savedPl ? "" : "none";
+          if (savedPl) heroOpenBtn.title = `Открыть «${savedPl.title}» в Deezer`;
+        }
+      }
 
       const filterParts = this._formatActiveFilters();
       if (dotEl) dotEl.classList.toggle("show", filterParts.length > 0);
@@ -500,18 +562,34 @@
         return;
       }
       const curId = CD.dz.state()?.song?.id || "";
+      const saving = Boolean(reco?._playlistSaveBusy);
+      const savedPl = reco?.getExportedPlaylist?.() || null;
+      const saveLabel = saving ? "Сохраняем…" : (savedPl ? `↻ В «${savedPl.title}»` : "+ В плейлист");
+      const saveTitle = savedPl
+        ? `Обновить приватный плейлист «${savedPl.title}» для телефона (Shift+клик — создать новый)`
+        : "Сохранить очередь Flow+ в приватный плейлист Deezer для телефона";
       wrap.innerHTML = `
         <div class="cd-flow-card">
           <div class="cd-flow-card-head" style="margin-bottom:10px">
             <span>Очередь Flow+ (${tracks.length})</span>
-            <button type="button" class="cd-flow-act-btn" id="cd-flow-refresh-mix">↻ Обновить</button>
+            <div class="cd-flow-card-actions">
+              <button type="button" class="cd-flow-act-btn" id="cd-flow-save-playlist" title="${CD.esc(saveTitle)}" ${saving ? "disabled" : ""}>${CD.esc(saveLabel)}</button>
+              ${savedPl ? `<button type="button" class="cd-flow-act-btn" id="cd-flow-open-playlist" title="Открыть плейлист «${CD.esc(savedPl.title)}» в Deezer">↗ Открыть</button>` : ""}
+              <button type="button" class="cd-flow-act-btn" id="cd-flow-refresh-mix">↻ Обновить</button>
+            </div>
           </div>
           <div class="cd-flow-queue-list" id="cd-flow-queue-list"></div>
         </div>
       `;
+      wrap.querySelector("#cd-flow-save-playlist")?.addEventListener("click", (e) => {
+        reco?.saveMixToPlaylist?.({ createNew: Boolean(e.shiftKey) });
+      });
+      wrap.querySelector("#cd-flow-open-playlist")?.addEventListener("click", () => {
+        reco?.openExportedPlaylist?.();
+      });
       wrap.querySelector("#cd-flow-refresh-mix")?.addEventListener("click", () => {
         this.setMode("flow_plus");
-        reco?.generateMix?.(reco._lastKind || "foryou");
+        reco?.generateMix?.(reco._lastKind || "foryou", { seedArtist: reco._lastMix?.seedArtist });
       });
       const list = wrap.querySelector("#cd-flow-queue-list");
       tracks.forEach((t, idx) => {

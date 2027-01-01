@@ -26,6 +26,13 @@
     defaultEnabled: true,
     settingsSchema: [
       {
+        key: "playlist-sort:showBar",
+        type: "toggle",
+        label: "Плавающая панель сортировки в плейлистах",
+        hint: "Показывать панель сортировки и поиска дубликатов поверх открытого плейлиста",
+        default: false
+      },
+      {
         key: "playlist-sort:fixLovedOrder",
         type: "toggle",
         label: "Автообновление сортировки в «Любимых треках»",
@@ -66,6 +73,7 @@
           box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
         }
         #cd-pl-sort.show { display: flex; }
+        body.cd-flow-open #cd-pl-sort { display: none !important; }
         #cd-pl-sort.cd-light {
           background: #ffffff;
           color: #16161a;
@@ -170,7 +178,9 @@
       const m = path.match(/\/playlist\/(\d+)/);
       const id = m ? m[1] : "";
       this._lastId = id;
-      if (this._bar) this._bar.classList.toggle("show", Boolean(id));
+      const showBar = this._CD?.getSetting("playlist-sort:showBar", false) === true;
+      const flowOpen = Boolean(this._CD?.modules?.get("flow")?._isOpen);
+      if (this._bar) this._bar.classList.toggle("show", Boolean(id) && showBar && !flowOpen);
 
       const isLoved = /\/loved(?:\b|\/|$)/i.test(path);
       if (!isLoved) {

@@ -452,6 +452,25 @@ test("Flow keeps late artist results off a reopened page and shows track 25", as
   st.song.id = "25";
   flow._renderQueue();
   assert.match(fresh.children[24].className, /active/);
+  let refreshCall = null;
+  let refreshClick = null;
+  const refreshWrap = {
+    querySelector(sel) {
+      if (sel === "#cd-flow-refresh-mix") return { addEventListener(ev, fn) { if (ev === "click") refreshClick = fn; } };
+      return box();
+    }
+  };
+  flow._pageEl = {
+    querySelector: sel => sel === "#cd-flow-queue-wrap" ? refreshWrap : null,
+    querySelectorAll: () => []
+  };
+  reco._lastKind = "seed";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "11", name: "A" }, tracks: [{ id: "1", artist: "B" }] };
+  reco.generateMix = (kind, opts) => { refreshCall = { kind, opts }; };
+  flow._renderQueue();
+  refreshClick();
+  assert.equal(refreshCall.kind, "seed");
+  assert.deepEqual(refreshCall.opts.seedArtist, { id: "11", name: "A" });
 });
 
 test("Flow uses the player snapshot and replaces a failed WebGL canvas only once", () => {

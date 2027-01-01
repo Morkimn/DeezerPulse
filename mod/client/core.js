@@ -430,7 +430,7 @@
         return true;
       },
 
-      queueNext(ids) {
+      queueNext(ids, onFallback) {
         const p = this.raw();
         const clean = (ids || []).map(String).filter((id) => /^\d{1,12}$/.test(id));
         if (!p || !clean.length || typeof p.play !== "function") return false;
@@ -451,7 +451,9 @@
           return true;
         } catch (err) {
           CD.diag?.("queueNext failed, falling back to queue:", err);
-          return this.queue(clean);
+          const queued = this.queue(clean);
+          if (queued) onFallback?.();
+          return queued;
         }
       },
 

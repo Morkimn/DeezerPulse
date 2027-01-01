@@ -283,6 +283,25 @@
           background: rgba(255, 255, 255, 0.12);
           border-color: rgba(255, 255, 255, 0.24);
         }
+        .cd-flow-icon-btn:disabled {
+          opacity: 0.55;
+          cursor: default;
+          pointer-events: none;
+        }
+        .cd-flow-hero-actions {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          opacity: 0;
+          transform: translateY(-4px);
+          pointer-events: none;
+          transition: opacity 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .cd-flow-hero.is-plus .cd-flow-hero-actions {
+          opacity: 1;
+          transform: translateY(0);
+          pointer-events: auto;
+        }
         .cd-flow-hero-center {
           position: relative;
           z-index: 2;
@@ -667,10 +686,17 @@
           display: flex;
           align-items: center;
           justify-content: space-between;
+          flex-wrap: wrap;
           gap: 10px;
           font-size: 14px;
           font-weight: 700;
           margin-bottom: 10px;
+        }
+        .cd-flow-card-actions {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
         }
         .cd-flow-badge {
           font-size: 11px;
@@ -725,6 +751,7 @@
           transition: background-color 140ms ease, border-color 140ms ease;
         }
         .cd-flow-act-btn:hover { background: rgba(162, 56, 255, 0.18); border-color: rgba(162, 56, 255, 0.4); }
+        .cd-flow-act-btn:disabled { opacity: 0.55; cursor: default; pointer-events: none; }
         .cd-flow-act-btn.danger:hover { background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
 
         .cd-flow-mini-toggles {

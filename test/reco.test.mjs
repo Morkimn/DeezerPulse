@@ -46,13 +46,41 @@ test("Flow+ respects both sides of an insertion and favors related artists on cl
   assert.deepEqual(Array.from(ranked, t => t.id), ["3", "2"]);
 });
 
-test("repeated skips weigh more and fade over time", () => {
+test("repeated skips weigh more, fade over time, and outweigh older plays", () => {
   const engine = runtime("reco").ctx.window.CleanDeezerRecoEngine;
   const now = Date.now();
-  const skip = (trackId, age) => ({ trackId, outcome: "skip", at: now - age * engine.HALF_LIFE_MS });
-  const profile = engine.buildProfile([skip("a", 0), skip("a", 0), skip("b", 0), skip("c", 2)], now);
-  const ranked = engine.rankCandidates(["a", "b", "c"].map(id => ({ id })), { profile, now, rnd: () => 0.5 });
-  assert.deepEqual(Array.from(ranked, t => t.id), ["c", "b", "a"]);
+  const rec = (trackId, outcome, age) => ({ trackId, outcome, at: now - age * engine.HALF_LIFE_MS });
+  const profile = engine.buildProfile([
+    rec("a", "skip", 0), rec("a", "skip", 0),
+    rec("b", "skip", 0),
+    rec("c", "skip", 2),
+    rec("d", "complete", 3), rec("d", "skip", 0.05),
+    rec("e", "complete", 3)
+  ], now);
+  const ranked = engine.rankCandidates(["a", "b", "c", "d", "e"].map(id => ({ id })), { profile, now, rnd: () => 0.5 });
+  assert.deepEqual(Array.from(ranked, t => t.id), ["e", "c", "d", "b", "a"]);
+});
+
+test("discovery ignores favoriteBoost and favorite character filter, and more_favorites exits discovery", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  cd.dz.play = () => true;
+  const radio = [
+    ...Array.from({ length: 30 }, (_, i) => ({ id: i + 1, artist: { id: i + 1 } })),
+    ...Array.from({ length: 30 }, (_, i) => ({ id: i + 100, artist: { id: i + 100 } }))
+  ];
+  cd.net.json = async url => ({ data: url.includes("/radio") ? radio : [] });
+  for (let i = 1; i <= 30; i++) rows.push({ trackId: i, artistId: i, outcome: "like", at: Date.now() });
+  cd.setSetting("reco:discovery", 20);
+  reco.setFlowFilters({ character: "favorite" });
+  reco.adjustWave("more_favorites", { regenerate: false, silent: true });
+  await reco.generateMix("discovery");
+  assert.equal(reco._session.favoriteBoost, false);
+  assert.equal(reco._lastMix.tracks.length, 30);
+  assert.ok(reco._lastMix.tracks.filter(t => Number(t.id) >= 100).length >= 22);
+  await reco.adjustWave("more_favorites", { silent: true });
+  assert.equal(reco._lastKind, "foryou");
+  assert.equal(reco._session.favoriteBoost, true);
+  assert.ok(reco._lastMix.tracks.filter(t => Number(t.id) < 100).length >= 24);
 });
 
 test("rediscover puts a week-old listen ahead of yesterday's repeats", async () => {
@@ -941,4 +969,372 @@ test("dz.queueNext falls back to dz.queue when player.play throws", () => {
   assert.equal(calls, 2);
   assert.equal(fallback.addQueue, true);
   assert.deepEqual([...fallback.id], ["11", "22"]);
+});
+
+test("Flow+ playlist export creates a private playlist, reuses and updates it, and recreates if deleted", async () => {
+  const { cd, reco } = mixRuntime();
+  const gwLog = [];
+  let remoteSongs = null;
+  let profilePlaylists = [];
+  let nextPlaylistId = 9001;
+
+  reco._gwCall = async (method, body) => {
+    gwLog.push({ method, body });
+    if (method === "deezer.getUserData") return { USER: { USER_ID: "42" }, checkForm: "tok42" };
+    if (method === "deezer.pageProfile" && body.tab === "playlists") return { TAB: { playlists: { data: profilePlaylists, total: profilePlaylists.length } } };
+    if (method === "playlist.getSongs") {
+      if (!remoteSongs) return { playlistNotFound: true };
+      return { data: remoteSongs.map(id => ({ SNG_ID: id })) };
+    }
+    if (method === "playlist.create") {
+      const id = String(nextPlaylistId++);
+      remoteSongs = (body.songs || []).map(([s]) => String(s));
+      profilePlaylists = [{ PLAYLIST_ID: id, TITLE: body.title, STATUS: body.status, PARENT_USER_ID: "42" }];
+      return { PLAYLIST_ID: id };
+    }
+    if (method === "playlist.deleteSongs") {
+      const del = new Set((body.songs || []).map(([s]) => String(s)));
+      remoteSongs = (remoteSongs || []).filter(id => !del.has(id));
+      return true;
+    }
+    if (method === "playlist.addSongs") {
+      remoteSongs = [...(remoteSongs || []), ...(body.songs || []).map(([s]) => String(s))];
+      return true;
+    }
+    return null;
+  };
+
+  // Empty queue returns cleanly without calling Deezer
+  const emptyRes = await reco.saveMixToPlaylist({ silent: true });
+  assert.equal(emptyRes.ok, false);
+  assert.equal(emptyRes.reason, "empty");
+  assert.equal(gwLog.length, 0);
+
+  // First save creates private Flow+ Mix with deduplicated tracks
+  reco._lastMix = {
+    kind: "discovery",
+    filters: { mood: "energetic" },
+    tracks: [{ id: "101" }, { id: "102" }, { id: "101" }, { id: "bad" }]
+  };
+  const first = await reco.saveMixToPlaylist({ silent: true });
+  assert.equal(first.ok, true);
+  assert.equal(first.created, true);
+  assert.equal(first.id, "9001");
+  assert.deepEqual([...remoteSongs], ["101", "102"]);
+  const createCall = gwLog.find(c => c.method === "playlist.create");
+  assert.equal(createCall.body.status, 1);
+  assert.equal(createCall.body.title, "Flow+ Mix");
+  assert.equal(reco.getExportedPlaylist().id, "9001");
+
+  // Repeating identical save skips delete/add
+  gwLog.length = 0;
+  const same = await reco.saveMixToPlaylist({ silent: true });
+  assert.equal(same.ok, true);
+  assert.equal(same.unchanged, true);
+  assert.equal(gwLog.some(c => c.method === "playlist.deleteSongs" || c.method === "playlist.addSongs"), false);
+
+  // Updated mix replaces old tracks in place
+  gwLog.length = 0;
+  reco._lastMix = { kind: "foryou", filters: {}, tracks: [{ id: "201" }, { id: "202" }, { id: "203" }] };
+  const updated = await reco.saveMixToPlaylist({ silent: true });
+  assert.equal(updated.ok, true);
+  assert.equal(updated.created, false);
+  assert.equal(updated.id, "9001");
+  assert.deepEqual([...remoteSongs], ["201", "202", "203"]);
+  assert.equal(gwLog.some(c => c.method === "playlist.deleteSongs"), true);
+  assert.equal(gwLog.some(c => c.method === "playlist.addSongs"), true);
+
+  // createNew makes a separate snapshot without overwriting the linked Flow+ Mix
+  const snap = await reco.saveMixToPlaylist({ createNew: true, silent: true });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.created, true);
+  assert.equal(snap.id, "9002");
+  assert.equal(reco.getExportedPlaylist().id, "9001");
+
+  // If saved playlist was deleted on phone, recreate cleanly
+  remoteSongs = null;
+  profilePlaylists = [];
+  const recreated = await reco.saveMixToPlaylist({ silent: true });
+  assert.equal(recreated.ok, true);
+  assert.equal(recreated.created, true);
+  assert.equal(recreated.id, "9003");
+  assert.equal(reco.getExportedPlaylist().id, "9003");
+});
+
+test("Flow+ auto-export setting triggers silent playlist sync only when enabled", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  cd.dz.play = () => true;
+  cd.net.json = async url => ({
+    data: url.includes("/radio") ? [{ id: 501, title: "T", artist: { id: 50, name: "A" } }] : []
+  });
+  rows.push({ trackId: "500", artistId: "50", artist: "A", outcome: "like", at: Date.now() });
+
+  const calls = [];
+  reco.saveMixToPlaylist = async (opts) => { calls.push(opts); return { ok: true }; };
+
+  await reco.generateMix("foryou", { silent: true });
+  assert.equal(calls.length, 0);
+
+  cd.setSetting("reco:autoExportPlaylist", true);
+  await reco.generateMix("foryou", { silent: true });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].silent, true);
+  assert.ok(calls[0].tracks.length > 0);
+});
+
+test("Flow+ playlist export can generate a mix without interrupting playback when generateIfEmpty is set", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  let playCalls = 0;
+  cd.dz.play = () => { playCalls++; return true; };
+  cd.net.json = async url => ({
+    data: url.includes("/radio") ? [{ id: 701, title: "Track", artist: { id: 70, name: "Art" } }] : []
+  });
+  rows.push({ trackId: "700", artistId: "70", artist: "Art", outcome: "like", at: Date.now() });
+
+  let createdSongs = null;
+  reco._gwCall = async (method, body) => {
+    if (method === "deezer.getUserData") return { USER: { USER_ID: "42" }, checkForm: "tok42" };
+    if (method === "deezer.pageProfile") return { TAB: { playlists: { data: [] } } };
+    if (method === "playlist.getSongs") return { data: createdSongs.map(SNG_ID => ({ SNG_ID })) };
+    if (method === "playlist.create") {
+      createdSongs = (body.songs || []).map(([s]) => String(s));
+      return { PLAYLIST_ID: "9100" };
+    }
+    return null;
+  };
+
+  const res = await reco.saveMixToPlaylist({ generateIfEmpty: true, silent: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.created, true);
+  assert.equal(res.id, "9100");
+  assert.equal(playCalls, 0);
+  assert.ok(createdSongs.includes("701"));
+});
+
+function exportRuntime(initial = ["1", "2"]) {
+  const env = mixRuntime();
+  const { cd, reco } = env;
+  const remote = {
+    ids: [...initial], calls: [],
+    info: { PLAYLIST_ID: "9", PARENT_USER_ID: "42", STATUS: 1, TITLE: "Flow+ Mix" }
+  };
+  cd.setSetting("reco:exportPlaylist", { id: "9", userId: "42", title: remote.info.TITLE, ids: [...initial] });
+  reco._gwCall = async (method, body) => {
+    remote.calls.push(method);
+    if (method === "deezer.getUserData") return { USER: { USER_ID: "42" }, checkForm: "test" };
+    if (method === "deezer.pageProfile") return { TAB: { playlists: { data: [remote.info], total: 1 } } };
+    if (method === "playlist.getSongs") {
+      const data = remote.ids.slice(body.start, body.start + body.nb).map(SNG_ID => ({ SNG_ID }));
+      return { data, total: remote.ids.length };
+    }
+    const ids = Array.from(body.songs, ([id]) => id);
+    if (method === "playlist.create") {
+      remote.ids = ids;
+      return { PLAYLIST_ID: "10" };
+    }
+    if (method === "playlist.addSongs") remote.ids.push(...ids);
+    if (method === "playlist.deleteSongs") remote.ids = remote.ids.filter(id => !ids.includes(id));
+    return true;
+  };
+  return { ...env, remote, save: tracks => reco.saveMixToPlaylist({ tracks, silent: true }) };
+}
+
+test("Flow+ never adopts a namesake or overwrites a changed, public or unowned playlist", async () => {
+  const { cd, remote, save } = exportRuntime();
+  cd.setSetting("reco:exportPlaylist", null);
+  assert.equal((await save(["3"])).id, "10");
+  assert.ok(!remote.calls.includes("playlist.deleteSongs"));
+  for (const patch of [{ STATUS: 0 }, { PARENT_USER_ID: "" }, { PARENT_USER_ID: "7" }, { TITLE: "renamed" }, {}]) {
+    const env = exportRuntime();
+    Object.assign(env.remote.info, patch);
+    if (!Object.keys(patch).length) env.remote.ids.push("55");
+    assert.equal((await env.save(["4"])).reason, "conflict");
+    assert.ok(!env.remote.calls.some(m => /deleteSongs|addSongs|create/.test(m)));
+  }
+});
+
+test("Flow+ handles a lost create response and incomplete reads without creating duplicates", async () => {
+  const { cd, reco, remote, save } = exportRuntime();
+  const gw = reco._gwCall;
+  reco._gwCall = async (m, b) => {
+    if (m === "playlist.getSongs") return null;
+    const result = await gw(m, b);
+    if (m === "playlist.create") throw Error("response lost");
+    return result;
+  };
+  assert.equal((await save(["3"])).reason, "unavailable");
+  assert.equal(cd.getSetting("reco:exportPlaylist").id, "9");
+  assert.ok(!remote.calls.includes("playlist.create"));
+  cd.setSetting("reco:exportPlaylist", null);
+  for (let i = 0; i < 2; i++) assert.equal((await save(["3"])).reason, "create_unknown");
+  assert.equal(remote.calls.filter(m => m === "playlist.create").length, 1);
+});
+
+test("Flow+ refuses to treat a failed lookup as confirmation of deletion", async () => {
+  const { reco, remote, save } = exportRuntime();
+  const gw = reco._gwCall;
+  reco._gwCall = async (m, b) => {
+    if (m === "deezer.pageProfile") return { TAB: { playlists: { data: [], total: 0 } } };
+    if (m === "playlist.getSongs") throw Error("offline");
+    return gw(m, b);
+  };
+  assert.equal((await save(["3"])).reason, "unavailable");
+  assert.equal(reco.getExportedPlaylist().id, "9");
+  assert.ok(!remote.calls.includes("playlist.create"));
+});
+
+test("Flow+ stops before deleting when another device edits the playlist during export", async () => {
+  const { reco, remote, save } = exportRuntime();
+  const gw = reco._gwCall;
+  reco._gwCall = async (m, b) => {
+    const result = await gw(m, b);
+    if (m === "playlist.addSongs") remote.ids.push("99");
+    return result;
+  };
+  assert.equal((await save(["3"])).reason, "unverified");
+  assert.deepEqual(remote.ids, ["1", "2", "3", "99"]);
+  assert.ok(!remote.calls.includes("playlist.deleteSongs"));
+  assert.equal((await save(["3"])).reason, "conflict");
+});
+
+test("Flow+ verifies writes, restores interrupted reorders and keeps the previous binding", async () => {
+  for (const failure of ["offline", "false", "ignored"]) {
+    const { cd, reco, remote, save } = exportRuntime();
+    const gw = reco._gwCall;
+    let failed = false;
+    reco._gwCall = async (m, b) => {
+      if (!failed && m === "playlist.addSongs") {
+        failed = true;
+        if (failure === "offline") throw Error("offline");
+        return failure === "ignored";
+      }
+      return gw(m, b);
+    };
+    assert.equal((await save(["2", "1"])).ok, false);
+    assert.deepEqual(remote.ids, ["1", "2"]);
+    assert.deepEqual(cd.getSetting("reco:exportPlaylist").ids, ["1", "2"]);
+  }
+});
+
+test("Flow+ reads beyond 500 songs and aborts on a truncated second page", async () => {
+  const ids = Array.from({ length: 501 }, (_, i) => String(i + 1));
+  const { reco, remote, save } = exportRuntime(ids);
+  const gw = reco._gwCall;
+  reco._gwCall = async (m, b) => b.start === 500 ? { data: [], total: 501 } : gw(m, b);
+  assert.equal((await save(["777"])).reason, "unavailable");
+  assert.deepEqual(remote.ids, ids);
+  reco._gwCall = gw;
+  assert.equal((await save(["777"])).ok, true);
+  assert.deepEqual(remote.ids, ["777"]);
+});
+
+test("Flow+ rolls back a failed second batch and resumes a verified partial export", async () => {
+  const { reco, remote, save } = exportRuntime();
+  const ids = Array.from({ length: 60 }, (_, i) => String(i + 10));
+  const gw = reco._gwCall;
+  let adds = 0;
+  reco._gwCall = async (m, b) => m === "playlist.addSongs" && ++adds === 2 ? false : gw(m, b);
+  assert.equal((await save(ids)).ok, false);
+  assert.deepEqual(remote.ids, ["1", "2"]);
+  let offline = false;
+  reco._gwCall = async (m, b) => {
+    if (offline) throw Error("offline");
+    const result = await gw(m, b);
+    if (m === "playlist.addSongs") offline = true;
+    return result;
+  };
+  assert.equal((await save(ids)).reason, "unverified");
+  reco._gwCall = gw;
+  assert.equal((await save(ids)).ok, true);
+  assert.deepEqual(remote.ids, ids);
+});
+
+test("Flow+ keeps only the latest pending auto-export", async () => {
+  const { cd, reco, remote } = exportRuntime();
+  cd.setSetting("reco:autoExportPlaylist", true);
+  const gate = Promise.withResolvers(), done = Promise.withResolvers();
+  const gw = reco._gwCall;
+  reco._gwCall = async (m, b) => { await gate.promise; return gw(m, b); };
+  let saves = 0;
+  cd.on("reco:playlist-saved", () => { if (++saves === 2) done.resolve(); });
+  const auto = id => reco.saveMixToPlaylist({ tracks: [id], automatic: true, silent: true });
+  const first = auto("3");
+  await auto("4");
+  await auto("5");
+  gate.resolve();
+  await first;
+  await done.promise;
+  assert.deepEqual(remote.ids, ["5"]);
+  assert.equal(remote.calls.filter(m => m === "playlist.addSongs").length, 2);
+});
+
+test("saving the first Flow+ mix shares an in-flight play request", async () => {
+  const { cd, reco, store, remote } = exportRuntime();
+  const gate = Promise.withResolvers();
+  store.all = () => gate.promise;
+  const plays = [];
+  cd.dz.play = ids => { plays.push([...ids]); return true; };
+  cd.net.json = async url => ({ data: url.includes("/radio") ? [{ id: 33, title: "Song", artist: { id: 9 } }] : [] });
+  const play = reco.generateMix("seed", { seedArtist: { id: "11" } });
+  const save = reco.saveMixToPlaylist({ generateIfEmpty: true, silent: true });
+  gate.resolve([]);
+  await play;
+  assert.equal((await save).ok, true);
+  assert.deepEqual(plays, [["33"]]);
+  assert.deepEqual(remote.ids, ["33"]);
+});
+
+test("late background generation cannot replace the playing mix", async () => {
+  const { cd, reco, store } = mixRuntime();
+  const gate = Promise.withResolvers();
+  store.all = () => gate.promise;
+  cd.dz.play = () => true;
+  cd.net.json = async url => ({ data: url.includes("/radio") ?
+    [{ id: url.includes("/11/") ? 33 : 44, title: "Song", artist: { id: 9 } }] : [] });
+  const background = reco.generateMix("seed", { seedArtist: { id: "11" }, autoPlay: false });
+  store.all = async () => [];
+  await reco.generateMix("seed", { seedArtist: { id: "22" } });
+  gate.resolve([]);
+  assert.equal((await background)[0].id, "33");
+  assert.equal(reco._lastMix.tracks[0].id, "44");
+  assert.deepEqual([...reco._flowPlusIds], ["44"]);
+});
+
+test("Flow+ fallback appends to both the player and the exported queue", async () => {
+  const { cd, reco, st } = mixRuntime();
+  const queue = ["1", "2", "3"];
+  st.song.artistId = "11";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "11" }, tracks: queue.map(id => ({ id, artistId: "11" })) };
+  reco._flowPlusIds = new Set(queue);
+  reco._flowPlusActive = true;
+  cd.dz.raw = () => ({
+    getIndexSong: () => 0, getNbSongs: () => queue.length,
+    play(opts) {
+      if (opts.addNext) throw Error("unsupported");
+      queue.splice(opts.insertIndex, 0, ...opts.id);
+    }
+  });
+  cd.net.json = async url => ({ data: url.includes("/radio") ? [{ id: 4, title: "Song", artist: { id: 22 } }] : [] });
+  await reco.generateMix("seed", { append: true, insertNext: true });
+  assert.deepEqual(queue, ["1", "2", "3", "4"]);
+  assert.deepEqual(Array.from(reco._lastMix.tracks, t => t.id), queue);
+});
+
+test("pausing Flow+ stops follow-up artist and playlist requests", async () => {
+  const { cd, reco } = mixRuntime();
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  const urls = [];
+  cd.dz.raw = () => ({ control: { pause: () => true } });
+  cd.net.json = async url => {
+    urls.push(url);
+    if (urls.length === 2) started.resolve();
+    await gate.promise;
+    return { data: [{ id: 11 }] };
+  };
+  const play = reco.generateMix("seed", { seedArtist: { id: "11" }, filters: { language: "instrumental" } });
+  await started.promise;
+  cd.dz.pause();
+  gate.resolve();
+  await play;
+  assert.equal(urls.length, 2);
 });

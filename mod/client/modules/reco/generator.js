@@ -129,7 +129,8 @@
         s.consecutiveSkips = 0;
         if (!silent) CD?.toast("Flow+: подбираем больше любимых треков");
         if (regenerate && this._flowPlusActive) {
-          return this.generateMix(this._lastKind || "foryou", { silent: true, seedArtist: this._lastMix?.seedArtist });
+          const nextKind = this._lastKind === "discovery" ? "foryou" : (this._lastKind || "foryou");
+          return this.generateMix(nextKind, { silent: true, seedArtist: this._lastMix?.seedArtist });
         }
         return true;
       }
@@ -224,17 +225,18 @@
       };
     },
 
-    async _fetchTaggedPlaylists(queries, tagKey, tagVal, reasonLabel, candidates) {
+    async _fetchTaggedPlaylists(queries, tagKey, tagVal, reasonLabel, candidates, current) {
       const CD = this._CD;
       const q = queries[Math.floor(Math.random() * queries.length)];
       if (!q) return;
       const found = await CD.net.json(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=4`).catch(() => null);
       const playlists = (found?.data || []).slice(0, 2);
+      if (!current()) return;
       await Promise.all(
         playlists.map(async (pl) => {
           const res = await CD.net.json(`https://api.deezer.com/playlist/${pl.id}/tracks?limit=20`).catch(() => null);
           for (const t of res?.data || []) {
-            const extra = tagKey ? { [tagKey]: tagVal } : null;
+            const extra = tagKey ? { [tagKey]: tagVal } : {};
             if (tagVal === "instrumental") extra.isInstrumental = true;
             const mapped = this._mapApiTrack(t, reasonLabel, extra);
             if (mapped) {
@@ -246,23 +248,44 @@
       );
     },
 
-    async generateMix(kind = "foryou", { filters = null, append = false, insertNext = false, silent = false, seedArtist = null } = {}) {
-      if (!this.active || (append && (this._busy || !this._flowPlusActive || !this._lastMix))) return;
+    async generateMix(kind = "foryou", options = {}) {
+      if (options.autoPlay === false) {
+        if (this._playingMix) return this._playingMix;
+        return this._generateMix(kind, { ...options, append: false });
+      }
+      if (options.append) return this._generateMix(kind, options);
+      const task = this._playingMix = this._generateMix(kind, options);
+      try {
+        return await task;
+      } finally {
+        if (this._playingMix === task) this._playingMix = null;
+      }
+    },
+
+    async _generateMix(kind, { filters = null, append = false, insertNext = false, silent = false, seedArtist = null, autoPlay = true }) {
+      if (!this.active || (append && (this._busy || !this._flowPlusActive || !this._lastMix))) return [];
       const run = this._run;
       const CD = this._CD;
-      const request = append ? CD.dz.playbackRequest : CD.dz.beginPlayback();
-      const job = this._busy = Symbol();
+      const request = (!autoPlay || append) ? CD.dz.playbackRequest : CD.dz.beginPlayback();
+      const job = autoPlay ? (this._busy = Symbol()) : null;
       const initialSong = CD.dz.state()?.song?.id;
-      const current = () => run && run === this._run && this._busy === job &&
-        CD.dz.playbackRequest === request && (append
-          ? this._flowPlusActive && this._flowPlusIds?.has(String(CD.dz.state()?.song?.id))
-          : CD.dz.state()?.song?.id === initialSong);
-      this._CD.emit("reco:busy", true);
-      this._CD.renderPanel();
+      const current = () => run && run === this._run && (!autoPlay || (
+          this._busy === job && CD.dz.playbackRequest === request && (append
+              ? this._flowPlusActive && this._flowPlusIds?.has(String(CD.dz.state()?.song?.id))
+              : CD.dz.state()?.song?.id === initialSong)
+      ));
+      if (autoPlay) {
+        CD.emit("reco:busy", true);
+        CD.renderPanel();
+      }
 
       try {
-        const session = this._ensureSession();
+        const session = autoPlay ? this._ensureSession() : { ...this._ensureSession() };
+        if (kind === "discovery") session.favoriteBoost = false;
         const activeFilters = filters || this.getFlowFilters();
+        const rankFilters = kind === "discovery" && activeFilters.character === "favorite"
+          ? { ...activeFilters, character: null }
+          : activeFilters;
         const records = await RecoStore.all();
         if (!current()) return;
         const unblockedTracks = new Set((CD.getSetting("reco:unblockedTracks", []) || []).map(String));
@@ -352,6 +375,7 @@
           for (const seed of topSeedSlice) {
             tasks.push((async () => {
               const radio = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/radio?limit=20`).catch(() => null);
+              if (!current()) return;
               for (const t of radio?.data || []) {
                 const mapped = this._mapApiTrack(t, `Из радио ${seed.name}`);
                 if (mapped) {
@@ -362,6 +386,7 @@
 
               if (kind !== "discovery" && activeFilters.character !== "unfamiliar") {
                 const top = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/top?limit=12`).catch(() => null);
+                if (!current()) return;
                 for (const t of top?.data || []) {
                   const mapped = this._mapApiTrack(t, `Топ треков ${seed.name}`);
                   if (mapped) {
@@ -372,6 +397,7 @@
               }
 
               const rel = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/related?limit=6`).catch(() => null);
+              if (!current()) return;
               if (Array.isArray(rel?.data) && rel.data.length) {
                 this._recordArtistRelated(seed.id, rel.data.map((a) => a?.id).filter(Boolean));
               }
@@ -400,7 +426,7 @@
                 "activityTag",
                 activeFilters.activity,
                 "Под занятие",
-                candidates
+                candidates, current
               )
             );
           }
@@ -411,7 +437,7 @@
                 "moodTag",
                 activeFilters.mood,
                 "По настроению",
-                candidates
+                candidates, current
               )
             );
           }
@@ -422,7 +448,7 @@
                 "langTag",
                 "instrumental",
                 "Без слов",
-                candidates
+                candidates, current
               )
             );
           }
@@ -462,7 +488,7 @@
           favoriteArtists,
           session,
           discovery: effectiveDiscovery,
-          filters: activeFilters,
+          filters: rankFilters,
           excludeIds,
           limit: append ? 20 : 30
         });
@@ -472,16 +498,18 @@
           return;
         }
 
+        if (!autoPlay) return tracks;
         const ids = tracks.map((t) => t.id);
         this._lastKind = kind;
 
         if (append && this._lastMix?.tracks) {
-          const queued = insertNext && typeof CD.dz.queueNext === "function"
-            ? CD.dz.queueNext(ids)
+          let inserted = insertNext && typeof CD.dz.queueNext === "function";
+          const queued = inserted
+            ? CD.dz.queueNext(ids, () => { inserted = false; })
             : CD.dz.queue(ids);
           if (queued) {
             let nextTracks;
-            if (insertNext) {
+            if (inserted) {
               const overflow = Math.max(0, previous.length + tracks.length - 60);
               const start = Math.min(overflow, Math.max(0, splitAt - 30));
               nextTracks = [
@@ -508,18 +536,22 @@
           if (CD.dz.play(ids, 0)) {
             this._flowPlusActive = true;
             if (!silent) CD.toast(`Flow+: запущено ${tracks.length} треков.`);
+            if (CD.getSetting("reco:autoExportPlaylist", false) === true && typeof this.saveMixToPlaylist === "function") {
+              this.saveMixToPlaylist({ tracks, silent: true, automatic: true }).catch(err => CD.log("Flow+ export:", err));
+            }
           } else {
             this._flowPlusActive = false;
             if (!silent) CD.toast(`Микс собран (${tracks.length} треков), но плеер Deezer ещё не готов.`);
           }
           CD.emit("reco:mix-updated", this._lastMix);
+          return tracks;
         }
       } catch (err) {
         if (!current()) return;
         this._CD.log("reco generateMix error:", err);
         if (!silent) this._CD.toast("Ошибка генерации микса Flow+.");
       } finally {
-        if (this._busy === job) {
+        if (autoPlay && this._busy === job) {
           this._busy = false;
           this._CD.emit("reco:busy", false);
           this._CD.renderPanel();

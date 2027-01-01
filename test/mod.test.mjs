@@ -108,7 +108,7 @@ test("Bundle builder produces syntactically valid JS and registers all modules",
       flow: ["_startVisualizer", "_openCustomize", "_startNativeFlow", "_renderHistory", "_renderArtistsSection", "_injectStyles"],
       visuals: ["_markFlowFirst", "_startHomeDrag", "_syncCoverAnim"],
       lyrics: ["_animateSyllables", "_toggleFloatWin", "_injectLyricsStyles"],
-      reco: ["generateMix", "syncCloudHistory", "getHistorySummary"]
+      reco: ["generateMix", "syncCloudHistory", "getHistorySummary", "saveMixToPlaylist", "openExportedPlaylist"]
     };
     for (const [id, methods] of Object.entries(expected)) {
       const owner = id === "core" ? cd : modules.get(id);
