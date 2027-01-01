@@ -313,6 +313,28 @@
       });
     },
 
+    async removeWhere(predicate) {
+      if (typeof predicate !== "function") return false;
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("history", "readwrite");
+        const store = tx.objectStore("history");
+        if (typeof store.delete !== "function") {
+          resolve(false);
+          return;
+        }
+        const req = store.getAll();
+        req.onsuccess = () => {
+          for (const row of req.result || []) {
+            if (row?.uid !== undefined && predicate(row)) store.delete(row.uid);
+          }
+        };
+        req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
+      });
+    },
+
     async clear() {
       const db = await this.open();
       return new Promise((resolve, reject) => {
@@ -434,7 +456,8 @@
       return {
         tracks,
         artists: new Set((CD?.getSetting("reco:blockedArtists", []) || []).map(String)),
-        artistNames: CD?.getSetting("reco:blockedArtistNames", {}) || {}
+        artistNames: CD?.getSetting("reco:blockedArtistNames", {}) || {},
+        trackNames: CD?.getSetting("reco:blockedTrackNames", {}) || {}
       };
     },
 
@@ -444,10 +467,10 @@
       }
     },
 
-    _undoBlock(nativeId = null) {
+    _undoBlock(trackId = null, fromNative = trackId !== null) {
       const CD = this._CD;
       const last = CD.getSetting("reco:lastBlock", null);
-      const id = String(nativeId ?? last?.id ?? "");
+      const id = String(trackId ?? last?.id ?? "");
       if (!/^\d+$/.test(id)) return;
       const isLast = String(last?.id) === id;
       CD.setSetting("reco:blockedTracks", CD.getSetting("reco:blockedTracks", []).filter(x => String(x) !== id));
@@ -461,7 +484,7 @@
       this._recentDislikeKeys?.delete?.(`track:${id}`);
       if (isLast) CD.setSetting("reco:lastBlock", null);
       CD.renderPanel();
-      if (nativeId === null) return this._syncUnblock("track", id);
+      if (!fromNative) return this._syncUnblock("track", id);
     },
 
     _snooze(song) {
@@ -672,6 +695,36 @@
           wrap.appendChild(pill);
         }
         blkCard.appendChild(wrap);
+      }
+      const permBlockedTracks = (CD.getSetting("reco:blockedTracks", []) || []).map(String);
+      if (permBlockedTracks.length > 0) {
+        const det = document.createElement("details");
+        det.style.marginTop = "10px";
+        const sum = document.createElement("summary");
+        sum.className = "cd-muted";
+        sum.style.cssText = "cursor:pointer;font-size:12px;user-select:none";
+        sum.textContent = `Скрытые треки (${permBlockedTracks.length})`;
+        det.appendChild(sum);
+        const tWrap = document.createElement("div");
+        tWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px";
+        for (const tid of permBlockedTracks.slice(0, 30)) {
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "cd-btn secondary";
+          pill.textContent = `${blocked.trackNames[tid] || `#${tid}`} ×`;
+          pill.title = "Снять блокировку трека в Flow+ и Deezer";
+          pill.addEventListener("click", () => this._undoBlock(tid, false));
+          tWrap.appendChild(pill);
+        }
+        if (permBlockedTracks.length > 30) {
+          const more = document.createElement("div");
+          more.className = "cd-muted";
+          more.style.cssText = "font-size:11px;width:100%;margin-top:4px";
+          more.textContent = `Показаны первые 30 из ${permBlockedTracks.length}`;
+          tWrap.appendChild(more);
+        }
+        det.appendChild(tWrap);
+        blkCard.appendChild(det);
       }
       el.appendChild(blkCard);
     }

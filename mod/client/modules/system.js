@@ -6,14 +6,30 @@
 
     _bootUpdateTimer: null,
     _pollUpdateTimer: null,
+    _idleInstallTimer: null,
     _noticeTimer: null,
     _pendingUpdateTarget: null,
+    _pendingUpdateInfo: null,
     _lastUpdateCheck: null,
+    _lastActivityAt: 0,
+    _onUserActivity: null,
+    _onPlaybackActivity: null,
+    _IDLE_THRESHOLD_SEC: 60 * 60,
+    _IDLE_CHECK_MS: 5 * 60 * 1000,
 
     setup(CD) {
       this._CD = CD;
       this._run = Symbol();
       this._pendingUpdateTarget = null;
+      this._pendingUpdateInfo = null;
+      this._lastActivityAt = Date.now();
+      this._onUserActivity = () => { this._lastActivityAt = Date.now(); };
+      for (const ev of ["pointerdown", "keydown", "wheel"]) {
+        window.addEventListener?.(ev, this._onUserActivity, { passive: true, capture: true });
+      }
+      this._onPlaybackActivity = CD.on("player:state", (st) => {
+        if (st?.playing) this._lastActivityAt = Date.now();
+      });
       if (CD.getSetting("system:preventSleep", false)) {
         CD.bridge("/power-save", { method: "POST", body: { enabled: true } });
       }
@@ -46,7 +62,7 @@
       this._showPostUpdateNotice();
 
       if (CD.getSetting("system:checkUpdatesOnBoot", true) !== false) {
-        this._bootUpdateTimer = setTimeout(() => this._checkAndMaybeAutoUpdate(), 4000);
+        this._bootUpdateTimer = setTimeout(() => this._checkAndMaybeAutoUpdate(), 8000);
         this._scheduleUpdatePoll();
       }
     },
@@ -59,14 +75,22 @@
         if (this._run !== run) return;
         await this._checkAndMaybeAutoUpdate();
         if (this._run === run) this._scheduleUpdatePoll();
-      }, 10 * 60 * 1000);
+      }, 6 * 60 * 60 * 1000);
     },
 
     teardown(CD) {
       this._run = null;
       this._pendingUpdateTarget = null;
-      this._offUpdate?.();
-      this._offUpdate = null;
+      this._pendingUpdateInfo = null;
+      this._stopIdleInstallMonitor();
+      this._onPlaybackActivity?.();
+      this._onPlaybackActivity = null;
+      if (this._onUserActivity) {
+        for (const ev of ["pointerdown", "keydown", "wheel"]) {
+          window.removeEventListener?.(ev, this._onUserActivity, true);
+        }
+        this._onUserActivity = null;
+      }
       clearTimeout(this._bootUpdateTimer);
       clearTimeout(this._pollUpdateTimer);
       clearTimeout(this._noticeTimer);
@@ -102,9 +126,9 @@
 
     async _applyUpdate(restore = false, info = this._lastUpdateCheck) {
       if (!this._run || this._applying) return false;
-      this._offUpdate?.();
-      this._offUpdate = null;
+      this._stopIdleInstallMonitor();
       this._pendingUpdateTarget = null;
+      this._pendingUpdateInfo = null;
       this._applying = true;
       const CD = this._CD;
       const res = await CD.bridge("/git-update-apply", { method: "POST", body: { target: info?.target, restore }, timeoutMs: 48000 });
@@ -130,6 +154,57 @@
       return true;
     },
 
+    _stopIdleInstallMonitor() {
+      clearTimeout(this._idleInstallTimer);
+      this._idleInstallTimer = null;
+    },
+
+    _scheduleIdleInstallCheck(run) {
+      this._stopIdleInstallMonitor();
+      if (!run || this._run !== run || !this._pendingUpdateInfo) return;
+      this._idleInstallTimer = setTimeout(async () => {
+        if (this._run !== run || !this._pendingUpdateInfo) return;
+        const installed = await this._tryIdleInstall(run);
+        if (!installed && this._run === run && this._pendingUpdateInfo) {
+          this._scheduleIdleInstallCheck(run);
+        }
+      }, this._IDLE_CHECK_MS);
+    },
+
+    async _getIdleSeconds() {
+      const appIdleSec = Math.max(0, (Date.now() - (this._lastActivityAt || Date.now())) / 1000);
+      const res = await this._CD?.bridge?.("/idle-time", { method: "GET", timeoutMs: 2000 }).catch(() => null);
+      const osIdleSec = Number(res?.seconds);
+      if (Number.isFinite(osIdleSec) && osIdleSec >= 0) {
+        return Math.min(osIdleSec, appIdleSec);
+      }
+      return appIdleSec;
+    },
+
+    async _tryIdleInstall(run = this._run) {
+      const CD = this._CD;
+      const info = this._pendingUpdateInfo;
+      if (!run || run !== this._run || this._applying || !info) return false;
+      if (CD.getSetting("system:autoUpdate", true) === false) {
+        this._stopIdleInstallMonitor();
+        this._pendingUpdateInfo = null;
+        return false;
+      }
+      if (CD.dz.state()?.playing) {
+        this._lastActivityAt = Date.now();
+        return false;
+      }
+      if (typeof document !== "undefined" && document.getElementById?.("cd-panel-backdrop")) {
+        return false;
+      }
+      const idleSec = await this._getIdleSeconds();
+      if (this._run !== run || this._applying || !this._pendingUpdateInfo) return false;
+      if (idleSec < this._IDLE_THRESHOLD_SEC) return false;
+      this._stopIdleInstallMonitor();
+      this._pendingUpdateInfo = null;
+      return Boolean(await this._applyUpdate(false, info));
+    },
+
     async _checkAndMaybeAutoUpdate() {
       const CD = this._CD;
       const run = this._run;
@@ -137,27 +212,21 @@
       const info = await this._checkUpdates();
       if (!run || run !== this._run || this._applying || !CD.getSetting("system:checkUpdatesOnBoot", true)) return;
       if (!info?.ok || !info.hasUpdate) return;
-      if (info.target && this._pendingUpdateTarget === info.target &&
-          (this._offUpdate || !CD.getSetting("system:autoUpdate", true))) return;
+      const autoEnabled = CD.getSetting("system:autoUpdate", true) !== false;
+      const targetKey = info.target || "__pending__";
+      if (this._pendingUpdateTarget === targetKey && (this._pendingUpdateInfo || !autoEnabled)) return;
       const countText = info.behind > 0 ? ` (+${info.behind})` : "";
-      if (CD.getSetting("system:autoUpdate", true) !== false) {
-        CD.toast(`Найдено обновление DeezerPulse${countText} — установка...`, 4000);
-        const current = CD.dz.state();
-        if (current?.playing && CD.getSetting("system:waitForTrack", true)) {
-          this._pendingUpdateTarget = info.target || "__pending__";
-          CD.toast("Установка после трека или при паузе");
-          this._offUpdate?.();
-          this._offUpdate = CD.on("player:state", st => {
-            if (!st || (st.playing && st.song?.id === current.song?.id)) return;
-            this._offUpdate?.();
-            this._offUpdate = null;
-            this._pendingUpdateTarget = null;
-            if (this._run === run && CD.getSetting("system:autoUpdate", true)) this._applyUpdate(false, info);
-          });
-        } else await this._applyUpdate(false, info);
-      } else if (this._pendingUpdateTarget !== (info.target || "__notified__")) {
-        this._pendingUpdateTarget = info.target || "__notified__";
-        CD.toast(`Доступно обновление DeezerPulse${countText}: «${info.latestMessage || info.remoteSha}»`, 6000);
+      if (autoEnabled) {
+        this._pendingUpdateTarget = targetKey;
+        this._pendingUpdateInfo = info;
+        CD.toast(`Доступно обновление DeezerPulse${countText} — установится после часа неактивности`, 5000);
+        const installed = await this._tryIdleInstall(run);
+        if (!installed && this._run === run && this._pendingUpdateInfo) {
+          this._scheduleIdleInstallCheck(run);
+        }
+      } else if (this._pendingUpdateTarget !== targetKey) {
+        this._pendingUpdateTarget = targetKey;
+        CD.toast(`Доступно обновление DeezerPulse${countText}: «${info.latestMessage || info.remoteSha}» (вкладка «Обновления»)`, 6000);
       }
     },
 
@@ -232,11 +301,11 @@
             CD.setSetting("system:checkUpdatesOnBoot", true);
             this._scheduleUpdatePoll();
           } else {
-            this._offUpdate?.();
-            this._offUpdate = null;
+            this._stopIdleInstallMonitor();
             this._pendingUpdateTarget = null;
+            this._pendingUpdateInfo = null;
           }
-          CD.toast(next ? "Автообновление включено" : "Автообновление выключено");
+          CD.toast(next ? "Автообновление включено (установка при неактивности 1 час)" : "Автообновление выключено");
           this._renderUpdates(el);
         });
         statusCard.querySelector("#cd-upd-apply")?.addEventListener("click", async (e) => {
@@ -260,7 +329,7 @@
           key: "system:checkUpdatesOnBoot",
           type: "toggle",
           label: "Проверять обновления автоматически",
-          hint: "Выполняет тихий git fetch при запуске Deezer и каждые 10 минут",
+          hint: "Выполняет тихий git fetch при запуске Deezer и раз в 6 часов",
           default: true,
           onChange: (val) => {
             if (val) this._scheduleUpdatePoll();
@@ -271,19 +340,16 @@
           }
         },
         {
-          key: "system:waitForTrack", type: "toggle", label: "Устанавливать после трека или при паузе", default: true
-        },
-        {
           key: "system:autoUpdate",
           type: "toggle",
-          label: "Автоматически обновляться при появлении новой версии",
-          hint: "Подтягивает изменения с GitHub, пересобирает бандл и перезагружает мод (или перезапускает Deezer при обновлении хука)",
+          label: "Автоматически устанавливать обновления при неактивности",
+          hint: "Устанавливает обновление только после 1 часа бездействия ПК и на паузе (никогда не прерывает прослушивание)",
           default: true,
           onChange: (val) => {
             if (!val) {
-              this._offUpdate?.();
-              this._offUpdate = null;
+              this._stopIdleInstallMonitor();
               this._pendingUpdateTarget = null;
+              this._pendingUpdateInfo = null;
             }
             const btn = statusCard.querySelector("#cd-upd-toggle-auto");
             if (btn) {

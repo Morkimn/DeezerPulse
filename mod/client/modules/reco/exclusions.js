@@ -194,7 +194,8 @@
           ...CD.getSetting("reco:learnedGwUnban", {}), [kind]: { method, key, type }
         });
         if (kind === "artist") this._unblockArtist(id, true);
-        else this._undoBlock(id);
+        else this._undoBlock(id, true);
+        this._finalizeConfirmedUnblock(kind, id).catch(() => {});
         return;
       }
       const learned = { ...(CD.getSetting("reco:learnedGwBan", {}) || {}) };
@@ -406,8 +407,9 @@
           const id = String(item?.id || "");
           if (!/^\d+$/.test(id) || item.isBannedFromRecommendation !== !remove || this._exclusionWrites.has(kind + ":" + id)) continue;
           if (remove) {
-            if (kind === "track") this._undoBlock(id);
+            if (kind === "track") this._undoBlock(id, true);
             else this._unblockArtist(id, true);
+            this._finalizeConfirmedUnblock(kind, id).catch(() => {});
           } else {
             const options = { fromNative: true, skip: false, silent: true };
             const song = this._CD.dz.state()?.song;
@@ -555,11 +557,31 @@
       return job;
     },
 
+    async _finalizeConfirmedUnblock(kind, id) {
+      const CD = this._CD;
+      if (!CD || !/^\d+$/.test(String(id || ""))) return false;
+      const cleanId = String(id);
+      const cleaned = await RecoStore.removeWhere((row) =>
+        row?.outcome === "dislike" &&
+        (kind === "track" ? String(row.trackId) === cleanId : String(row.artistId) === cleanId)
+      ).catch(() => false);
+      if (!cleaned) return false;
+      const key = kind === "artist" ? "reco:unblockedArtists" : "reco:unblockedTracks";
+      const list = (CD.getSetting(key, []) || []).map(String);
+      if (list.includes(cleanId)) {
+        CD.setSetting(key, list.filter((x) => x !== cleanId));
+      }
+      return true;
+    },
+
     async _syncUnblock(kind, id) {
       const CD = this._CD;
       CD.toast("Блокировка снята в Flow+. Отправляем отмену в Deezer…");
       const song = kind === "track" ? { id } : { artistId: id };
       const result = await this.pushNativeExclusion(kind, song, null, true);
+      if (result.ok) {
+        await this._finalizeConfirmedUnblock(kind, id);
+      }
       if (this.active && !this._exclusionWrites.has(kind + ":" + id)) {
         CD.toast(result.ok ? "Deezer подтвердил снятие блокировки." :
           "Блокировка снята в Flow+. Deezer не подтвердил отмену. Проверь исключения в аккаунте.");
@@ -719,6 +741,10 @@
       });
       list.add(tid);
       CD.setSetting("reco:blockedTracks", [...list]);
+      if (song.title) {
+        const tNames = { ...(CD.getSetting("reco:blockedTrackNames", {}) || {}), [tid]: song.artist ? `${song.artist} — ${song.title}` : song.title };
+        CD.setSetting("reco:blockedTrackNames", tNames);
+      }
 
       const unblocked = new Set((CD.getSetting("reco:unblockedTracks", []) || []).map(String));
       if (unblocked.delete(tid)) CD.setSetting("reco:unblockedTracks", [...unblocked]);

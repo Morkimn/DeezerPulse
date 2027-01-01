@@ -48,7 +48,7 @@
   }
 
   const CD = (window.CleanDeezer = {
-    version: window.__CLEAN_DEEZER_VERSION__ || "2.7.0",
+    version: window.__CLEAN_DEEZER_VERSION__ || "2.7.1",
     revision: window.__CLEAN_DEEZER_REVISION__ || "",
 
     volume: {
@@ -435,18 +435,24 @@
         const clean = (ids || []).map(String).filter((id) => /^\d{1,12}$/.test(id));
         if (!p || !clean.length || typeof p.play !== "function") return false;
         const curIdx = Number(p.getIndexSong?.());
-        const insertIndex = Number.isFinite(curIdx) ? curIdx + 1 : 1;
-        p.play({
-          type: "track",
-          id: clean,
-          context: { ID: clean[0], TYPE: "track_page" },
-          addNext: true,
-          addQueue: false,
-          insertIndex,
-          autoplay: false,
-          radio: false
-        });
-        return true;
+        const insertIndex = Number.isFinite(curIdx) && curIdx >= 0 ? curIdx + 1 : 1;
+        try {
+          p.play({
+            type: "track",
+            id: clean,
+            context: { ID: clean[0], TYPE: "track_page" },
+            addNext: true,
+            addQueue: false,
+            insertIndex,
+            autoplay: false,
+            radio: false
+          });
+          CD.diag?.("queueNext:", clean.length, "tracks at index", insertIndex);
+          return true;
+        } catch (err) {
+          CD.diag?.("queueNext failed, falling back to queue:", err);
+          return this.queue(clean);
+        }
       },
 
       pause() {

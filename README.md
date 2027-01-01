@@ -4,7 +4,7 @@ Lightweight modular client mod and Discord Rich Presence daemon for the official
 
 DeezerPulse builds a JavaScript bundle from source and adds a loader to Deezer's `app.asar`. Settings and the optional listening log are stored locally. Keep the installation folder in place because Deezer loads the bundle from it at startup.
 
-See the [2.7.0 changelog](CHANGELOG.md#270) for the latest changes.
+See the [2.7.1 changelog](CHANGELOG.md#271) for the latest changes.
 
 ## Features
 

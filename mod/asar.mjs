@@ -185,6 +185,11 @@ var srv=http.createServer(function(req,res){
     res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({enabled:active}));
     return;
   }
+  if(req.method==="GET"&&req.url==="/idle-time"){
+    var idleSec=e.powerMonitor&&typeof e.powerMonitor.getSystemIdleTime==="function"?e.powerMonitor.getSystemIdleTime():null;
+    res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify({seconds:idleSec}));
+    return;
+  }
   function update(action,target){
     var root=path.resolve(pluginsDir,"..","..");
     var node=savedNodePath&&fs.existsSync(savedNodePath)?savedNodePath:"node";

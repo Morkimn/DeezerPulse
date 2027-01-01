@@ -1,5 +1,61 @@
   Object.assign(window.CleanDeezer.modules.get("reco"), {
     _session: null,
+    _artistRelated: null,
+
+    _recordArtistRelated(artistId, relatedIds) {
+      const aid = String(artistId || "");
+      if (!aid || !Array.isArray(relatedIds) || !relatedIds.length) return;
+      if (!this._artistRelated) this._artistRelated = new Map();
+      const set = this._artistRelated.get(aid) || new Set();
+      for (const rid of relatedIds) {
+        const clean = String(rid || "");
+        if (clean && clean !== aid) set.add(clean);
+      }
+      if (set.size) this._artistRelated.set(aid, set);
+      if (this._artistRelated.size > 200) {
+        const first = this._artistRelated.keys().next().value;
+        this._artistRelated.delete(first);
+      }
+    },
+
+    _groupSeedClusters(pool) {
+      const rel = this._artistRelated;
+      if (!rel || !rel.size || pool.length < 2) return null;
+      const connected = (aId, bId) => {
+        const ra = rel.get(aId);
+        const rb = rel.get(bId);
+        if (ra?.has(bId) || rb?.has(aId)) return true;
+        if (ra && rb) {
+          for (const x of ra) {
+            if (rb.has(x)) return true;
+          }
+        }
+        return false;
+      };
+      const visited = new Set();
+      const clusters = [];
+      let hasAnyEdge = false;
+      for (let i = 0; i < pool.length; i++) {
+        if (visited.has(i)) continue;
+        visited.add(i);
+        const cluster = [pool[i]];
+        const queue = [i];
+        while (queue.length) {
+          const cur = queue.shift();
+          for (let j = 0; j < pool.length; j++) {
+            if (visited.has(j)) continue;
+            if (connected(pool[cur].id, pool[j].id)) {
+              hasAnyEdge = true;
+              visited.add(j);
+              cluster.push(pool[j]);
+              queue.push(j);
+            }
+          }
+        }
+        clusters.push(cluster);
+      }
+      return hasAnyEdge && clusters.length > 1 ? clusters : null;
+    },
 
     _resetSessionState() {
       this._session = {
@@ -133,7 +189,14 @@
 
       if (!pool.length) return [];
 
-      // Even for small pools (<= count), rotate which subset leads the wave when clusterOffset > 0
+      // Prefer real style clusters built from related-artist graph when available
+      const clusters = this._groupSeedClusters(pool);
+      if (clusters) {
+        const idx = (session?.clusterOffset || 0) % clusters.length;
+        return clusters[idx].slice(0, count);
+      }
+
+      // Fallback when no related-artist graph is cached yet: rotate window across the pool
       const step = pool.length <= count ? 1 : Math.max(2, count - 1);
       const offset = ((session?.clusterOffset || 0) * step) % pool.length;
       const take = Math.min(pool.length, pool.length <= count && (session?.clusterOffset || 0) > 0 ? Math.max(1, Math.min(2, pool.length)) : count);
@@ -304,6 +367,9 @@
               }
 
               const rel = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/related?limit=6`).catch(() => null);
+              if (Array.isArray(rel?.data) && rel.data.length) {
+                this._recordArtistRelated(seed.id, rel.data.map((a) => a?.id).filter(Boolean));
+              }
               const relArtists = (rel?.data || [])
                 .filter((a) => !blocked.artists.has(String(a.id)) && !session.dislikedArtists?.has(String(a.id)))
                 .slice(0, 3);

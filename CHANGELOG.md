@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.7.1
+
+### Added
+
+- Idle-based auto-update monitor using Electron's `powerMonitor.getSystemIdleTime()` (`/idle-time` bridge endpoint) combined with app/playback activity: automatic installation now only triggers after 1 hour of true OS + app inactivity while paused and with no settings panel open.
+- Related-artist graph clustering in Flow+ so `change_style` and `auto_pivot` switch between distinct musical clusters instead of shifting a flat slice.
+- Collapsible blocked-tracks management list in the Flow+ tab with per-track unblock and Deezer sync.
+- `.gitattributes` for consistent LF/CRLF line endings and `.github/workflows/release.yml` for automated GitHub Releases on `v*` tags.
+
+### Changed
+
+- Background update polling interval relaxed from 10 minutes to 6 hours (plus an 8-second boot check).
+- Confirmed server unbans now delete stale `dislike` entries from `RecoStore` and prune `reco:unblockedTracks` / `reco:unblockedArtists` so future remote dislikes import cleanly.
+- Split `test/runtime.test.mjs` into domain suites (`audio`, `reco`, `flow-lyrics`, `runtime`) with shared `test/helpers/runtime.mjs`.
+
+### Fixed
+
+- Fixed runaway Flow visualizer rotation/morphing speed after long sessions by integrating `u_mid` per frame in JS instead of multiplying accumulated `u_time * u_mid` in the WebGL fragment shader (`precision highp float`).
+- Added `CD.diag` logging and automatic fallback to `dz.queue` if `dz.queueNext` throws in the player.
+
+### Upgrading from 2.7.0
+
+Use the Updates tab or run `.\install.ps1` from the updated source directory, then reopen Deezer. The loader hook changed in this version to expose `/idle-time`.
+
 ## 2.7.0
 
 ### Added

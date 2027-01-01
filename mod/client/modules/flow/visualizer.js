@@ -14,7 +14,7 @@
 
     // Organic audio-reactive liquid metaball/orb shader
     const FRAG_SRC = `
-      precision mediump float;
+      precision highp float;
       varying vec2 v_uv;
       uniform float u_time;
       uniform vec2 u_res;
@@ -53,7 +53,7 @@
       void main() {
         vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
         vec2 p = (v_uv - 0.5) * aspect;
-        float t = u_time * (0.42 + u_mid * 0.45);
+        float t = u_time;
 
         // Domain-warped polar distortion for organic liquid edges
         float n1 = fbm(p * 2.6 + vec2(t * 0.65, -t * 0.45));
@@ -326,17 +326,17 @@
 
           if (dtMs >= minStep - 1) {
             this._vizLastFrame = now;
-            const dt = Math.min(0.1, Math.max(0.001, dtMs / 1000));
-            this._vizTime += dt * (playing ? 1.0 : 0.45);
+            const dt = Math.min(0.05, Math.max(0.001, dtMs / 1000));
+            const clamp01 = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 
             // Sample real audio levels or gentle organic idle pulse
             const audio = CD.modules.get("audio");
             const levels = audio?.getAudioLevels?.();
             let tgtBass = 0, tgtMid = 0, tgtHigh = 0;
             if (levels?.active) {
-              tgtBass = levels.bass;
-              tgtMid = levels.mid;
-              tgtHigh = levels.high;
+              tgtBass = clamp01(levels.bass);
+              tgtMid = clamp01(levels.mid);
+              tgtHigh = clamp01(levels.high);
             } else if (playing) {
               tgtBass = 0.22 + 0.14 * Math.sin(this._vizTime * 2.4) * Math.sin(this._vizTime * 1.1);
               tgtMid = 0.18 + 0.08 * Math.cos(this._vizTime * 1.7);
@@ -347,9 +347,13 @@
 
             const atk = Math.min(1, dt * 10);
             const rel = Math.min(1, dt * 4);
-            this._vizBass += (tgtBass - this._vizBass) * (tgtBass > this._vizBass ? atk : rel);
-            this._vizMid += (tgtMid - this._vizMid) * rel;
-            this._vizHigh += (tgtHigh - this._vizHigh) * rel;
+            this._vizBass = clamp01(this._vizBass + (tgtBass - this._vizBass) * (tgtBass > this._vizBass ? atk : rel));
+            this._vizMid = clamp01(this._vizMid + (tgtMid - this._vizMid) * rel);
+            this._vizHigh = clamp01(this._vizHigh + (tgtHigh - this._vizHigh) * rel);
+
+            // Integrate phase per frame so audio mid spikes modulate speed smoothly instead of multiplying total u_time
+            const speed = playing ? (0.42 + this._vizMid * 0.35) : 0.20;
+            this._vizTime += dt * speed;
 
             // Smooth color transition
             const [tc1, tc2, tc3] = this._resolveTargetPalette(state?.song);

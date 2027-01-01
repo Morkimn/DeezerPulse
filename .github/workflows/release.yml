@@ -1,0 +1,36 @@
+name: Release DeezerPulse
+on:
+  push:
+    tags:
+      - "v*"
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm.cmd test
+      - run: npm.cmd run build
+      - run: node --check mod/dist/bundle.js
+      - name: Extract changelog notes
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag -replace '^v', ''
+          $text = Get-Content -Raw CHANGELOG.md
+          $pattern = "(?ms)^##\s+" + [regex]::Escape($ver) + "\s*\r?\n(.*?)(?=^##\s+|\z)"
+          if ($text -match $pattern) {
+            $Matches[1].Trim() | Set-Content -Encoding utf8 release-notes.md
+          } else {
+            "Release $tag" | Set-Content -Encoding utf8 release-notes.md
+          }
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" mod/dist/bundle.js --title "DeezerPulse $env:GITHUB_REF_NAME" --notes-file release-notes.md

@@ -24,3 +24,9 @@ config.local.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Local audit & review reports
+AUDIT-*.md
+PERFORMANCE-*.md
+RELEASE-*-AUDIT.md
+FLOW-PLUS-REVIEW.md
