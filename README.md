@@ -1,6 +1,6 @@
 # DeezerPulse
 
-Lightweight modular client mod and Discord Rich Presence daemon for the official Deezer Desktop application on Windows.
+Modular client mod and Discord RPC daemon for the official Deezer Desktop application on Windows.
 
 > I build DeezerPulse for my own use, so some features may still be a little rough around the edges.
 > I'm always happy to hear your ideas. Message me on Telegram at [@Morkimn](https://t.me/Morkimn).
@@ -32,7 +32,7 @@ Lightweight modular client mod and Discord Rich Presence daemon for the official
 
 ## How it works
 
-DeezerPulse builds a JavaScript bundle from source and adds a loader to Deezer's `app.asar`. Settings and the optional listening log are stored locally. Keep the installation folder in place because Deezer loads the bundle from it at startup.
+DeezerPulse builds a JavaScript bundle from source and adds a loader to Deezer's `app.asar`. Settings and the optional listening log are stored locally. 
 
 See the [2.7.2 changelog](CHANGELOG.md#272) for the latest changes.
 
@@ -54,7 +54,7 @@ See the [2.7.2 changelog](CHANGELOG.md#272) for the latest changes.
   - **Flow** uses Deezer radio, mood and genre filters. Search the genre picker to add genres alongside the four defaults.
   - **Flow+** builds personal mixes from listening history and artist preferences. The Flow page also shows recent tracks, artist mixes and the queue.
   - Optional local listening log (IndexedDB), artist diversity limits, snooze and block controls, and daily/monthly listening stats.
-- **Discord Rich Presence**
+- **Discord RPC**
   - Background Windows SMTC daemon with start/stop/restart controls, auto-start with Deezer, customizable display modes, buttons, pause timeout, and status diagnostics.
 - **System & plugins**
   - Windows autostart (with optional minimized launch), display sleep prevention, DevTools toggle, JSON settings backup/restore, built-in Git auto-updater, one-click uninstall, and a `mod/plugins/` folder for custom plugins.
