@@ -48,7 +48,7 @@
   }
 
   const CD = (window.CleanDeezer = {
-    version: window.__CLEAN_DEEZER_VERSION__ || "2.6.0",
+    version: window.__CLEAN_DEEZER_VERSION__ || "2.7.0",
     revision: window.__CLEAN_DEEZER_REVISION__ || "",
 
     volume: {
@@ -424,6 +424,25 @@
           context: { ID: clean[0], TYPE: "track_page" },
           addQueue: true,
           insertIndex: Number(p.getNbSongs?.()) || 0,
+          autoplay: false,
+          radio: false
+        });
+        return true;
+      },
+
+      queueNext(ids) {
+        const p = this.raw();
+        const clean = (ids || []).map(String).filter((id) => /^\d{1,12}$/.test(id));
+        if (!p || !clean.length || typeof p.play !== "function") return false;
+        const curIdx = Number(p.getIndexSong?.());
+        const insertIndex = Number.isFinite(curIdx) ? curIdx + 1 : 1;
+        p.play({
+          type: "track",
+          id: clean,
+          context: { ID: clean[0], TYPE: "track_page" },
+          addNext: true,
+          addQueue: false,
+          insertIndex,
           autoplay: false,
           radio: false
         });

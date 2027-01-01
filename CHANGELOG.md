@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.7.0
+
+### Added
+
+- Unified Flow / Flow+ dislike popover on the player bar with quick actions: more favorite tracks, change style, block track, block artist, and direct navigation to Deezer's exclusions page (Shift+click or right-click triggers instant track dislike).
+- Bidirectional exclusions sync between Flow+ and Deezer via the mounted Apollo GraphQL client with `gw-light.php` fallback, serialized write queue, echo suppression, passive fetch/popover observation, and manual sync diagnostics in the Flow+ tab.
+- Live session adaptation in Flow+: tracks likes, completions, skips, and dislikes in real time, boosts favorite artists, rotates seed clusters on style changes, and automatically pivots upcoming queue tracks via `dz.queueNext` after consecutive fast skips.
+
+### Changed
+
+- Auto-skip for blocked tracks and artists now defaults to enabled.
+- Cloud history sync now fetches larger history and favorites slices, imports favorite artists, and reports per-section sync status without storing credentials.
+
+### Fixed
+
+- Unblocking a track or artist restores its ranking and eligibility in Flow+ mixes and survives repeated exclusion imports.
+- Single dislike actions (including hotkey, panel, and mini-player dislikes) never double-count their track transition as an additional skip.
+- Mini-player dislike skips directly instead of opening the main player dislike popover; artist ban without `reco` waits for the native menu action before advancing.
+
+### Upgrading from 2.6.0
+
+Use the Updates tab or run `.\install.ps1` from the updated source directory, then reopen Deezer. Existing settings and listening history require no migration.
+
 ## 2.6.0
 
 ### Added

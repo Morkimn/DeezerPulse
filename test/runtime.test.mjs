@@ -1989,6 +1989,607 @@ test("Flow uses the player snapshot and replaces a failed WebGL canvas only once
   flow._stopVisualizer();
 });
 
+test("bidirectional dislike syncs Flow+ bans to Deezer gateway, prunes mix, and imports native exclusions", async () => {
+  const { cd, reco, rows, st } = mixRuntime("player-controls");
+  st.song = { id: "10", artistId: "50" };
+  const gwCalls = [];
+  reco._gwToken = "tok123";
+  reco._gwCall = async (method, body) => {
+    gwCalls.push({ method, body });
+    if (method === "deezer.pageProfile" && body?.tab === "exclusions") {
+      return {
+        TAB: {
+          exclusions: {
+            tracks: [{ SNG_ID: "701" }],
+            artists: [{ ART_ID: "801", ART_NAME: "Native Banned" }]
+          }
+        }
+      };
+    }
+    return true;
+  };
+
+  let skips = 0;
+  cd.dz.next = () => { skips++; return true; };
+  reco._flowPlusActive = true;
+  reco._flowPlusIds = new Set(["10", "11", "12"]);
+  reco._lastMix = {
+    tracks: [
+      { id: "10", artistId: "50", title: "Bad Song", artist: "Artist A" },
+      { id: "11", artistId: "50", title: "Other Song", artist: "Artist A" },
+      { id: "12", artistId: "60", title: "Good Song", artist: "Artist B" }
+    ]
+  };
+
+  // Dislike track -> blocks locally, records dislike, prunes track, pushes to gateway, skips
+  reco.dislikeTrack({ id: "10", artistId: "50", title: "Bad Song", artist: "Artist A" });
+  await Promise.resolve();
+  assert.ok(reco._getBlocked().tracks.has("10"));
+  assert.equal(rows.at(-1)?.outcome, "dislike");
+  assert.deepEqual(reco._lastMix.tracks.map(t => t.id), ["11", "12"]);
+  assert.equal(skips, 1);
+  assert.ok(gwCalls.some(c => c.method === "song.ban" && c.body?.SNG_ID === "10"));
+
+  // Dislike artist -> blocks artist, prunes remaining tracks of artist 50, pushes artist ban
+  reco.dislikeArtist({ id: "11", artistId: "50", title: "Other Song", artist: "Artist A" });
+  await Promise.resolve();
+  assert.ok(reco._getBlocked().artists.has("50"));
+  assert.deepEqual(reco._lastMix.tracks.map(t => t.id), ["12"]);
+  assert.ok(gwCalls.some(c => c.method === "artist.ban" && c.body?.ART_ID === "50"));
+
+  // Sync native exclusions from Deezer into Flow+
+  const imported = await reco.syncNativeExclusions("42", "tok123");
+  assert.equal(imported, 2);
+  assert.ok(reco._getBlocked().tracks.has("701"));
+  assert.ok(reco._getBlocked().artists.has("801"));
+
+  // Passive gw-light.php observation learns custom ban method and mirrors to Flow+
+  reco._observeOutgoingRequest(
+    "https://www.deezer.com/ajax/gw-light.php?method=user.banTrackCustom&api_token=freshTok",
+    JSON.stringify({ sng_id: "909" }),
+    true
+  );
+  assert.equal(reco._gwToken, "freshTok");
+  assert.ok(reco._getBlocked().tracks.has("909"));
+  assert.equal(cd.getSetting("reco:learnedGwBan")?.track?.method, "user.banTrackCustom");
+});
+
+test("Flow+ session adaptation penalizes dislikes/skips, boosts favorites, and rotates style clusters", () => {
+  const { cd, ctx, reco, mod } = mixRuntime("player-controls");
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const now = Date.now();
+  const profile = engine.buildProfile([
+    { trackId: "1", artistId: "A1", artist: "One", outcome: "complete", at: now - 10 * 86400000 },
+    { trackId: "2", artistId: "A2", artist: "Two", outcome: "like", at: now - 10 * 86400000 },
+    { trackId: "3", artistId: "A3", artist: "Three", outcome: "complete", at: now - 10 * 86400000 },
+    { trackId: "4", artistId: "A4", artist: "Four", outcome: "complete", at: now - 10 * 86400000 },
+    { trackId: "5", artistId: "A5", artist: "Five", outcome: "complete", at: now - 10 * 86400000 },
+    { trackId: "6", artistId: "A6", artist: "Six", outcome: "complete", at: now - 10 * 86400000 }
+  ], now);
+
+  const session = reco._resetSessionState();
+  reco._recordSessionFeedback("like", { id: "20", artistId: "A2", artist: "Two" });
+  reco._recordSessionFeedback("skip", { id: "30", artistId: "A3", artist: "Three" });
+  reco._recordSessionFeedback("dislike", { id: "40", artistId: "A4", artist: "Four" });
+
+  const ranked = engine.rankCandidates([
+    { id: "101", artistId: "A4", baseScore: 1 },
+    { id: "102", artistId: "A3", baseScore: 1 },
+    { id: "103", artistId: "A2", baseScore: 1 }
+  ], { profile, session, rnd: () => 0.5 });
+
+  assert.equal(ranked[0].id, "103");
+  assert.equal(ranked.at(-1).id, "101");
+
+  // Style change rotates seed cluster and clears vibe anchor
+  const beforeSeeds = reco._pickClusterSeeds(profile, reco._getBlocked(), session, [], 3).map(a => a.id);
+  reco.adjustWave("change_style", { regenerate: false, silent: true });
+  const afterSeeds = reco._pickClusterSeeds(profile, reco._getBlocked(), session, [], 3).map(a => a.id);
+  assert.notDeepEqual(beforeSeeds, afterSeeds);
+
+  // Player dislike menu actions route to Flow+ wave adjustments
+  const pc = mod("player-controls");
+  pc._CD = cd;
+  reco._flowPlusActive = true;
+  let adjusted = null;
+  reco.adjustWave = (act) => { adjusted = act; };
+  pc._handleDislikeMenuAction("more_favorites");
+  assert.equal(adjusted, "more_favorites");
+  pc._handleDislikeMenuAction("change_style");
+  assert.equal(adjusted, "change_style");
+});
+
+test("exclusions observer ignores own requests, rejects gateway error responses, and keeps row scraping track-only", async () => {
+  const { cd, ctx, reco, rows } = mixRuntime();
+  ctx.location = { hostname: "www.deezer.com", pathname: "/account/exclusions" };
+  let serverError = true;
+  const baseFetch = async () => ({
+    ok: true,
+    clone() { return this; },
+    async json() {
+      return serverError
+        ? { error: { GATEWAY_ERROR: "invalid method" }, results: {} }
+        : { error: [], results: true };
+    }
+  });
+  ctx.window.fetch = baseFetch;
+  reco._installExclusionsHooks();
+  ctx.fetch = ctx.window.fetch;
+  reco._gwToken = "tok";
+  reco._flowPlusActive = true;
+  cd.dz.next = () => true;
+
+  // 1. Dislike with server gateway error: only 1 record, 1 skip, method NOT learned, push marked unconfirmed
+  reco.dislikeTrack({ id: "100", artistId: "200", title: "Track 100", artist: "Art" });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(rows.filter(r => r.trackId === "100").length, 1);
+  assert.equal(reco._session.consecutiveSkips, 1);
+  assert.equal(cd.getSetting("reco:learnedGwBan"), undefined);
+  assert.equal(reco._syncDiag?.lastPushOk, false);
+  assert.match(reco._syncDiag?.lastError || "", /invalid method|server_unconfirmed/);
+
+  // 2. Native Deezer request that fails with gateway error does NOT learn or ban
+  await ctx.window.fetch(
+    "https://www.deezer.com/ajax/gw-light.php?method=user.badBan&api_token=t1",
+    { method: "POST", body: JSON.stringify({ sng_id: "333" }) }
+  );
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(reco._getBlocked().tracks.has("333"), false);
+  assert.equal(cd.getSetting("reco:learnedGwBan"), undefined);
+
+  // 3. Confirmed native Deezer request DOES learn and ban
+  serverError = false;
+  await reco._gwCall("song.ban", { SNG_ID: "555" }, "tok");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reco._getBlocked().tracks.has("555"), false);
+  assert.equal(cd.getSetting("reco:learnedGwBan"), undefined);
+  await ctx.window.fetch(
+    "https://www.deezer.com/ajax/gw-light.php?method=user.realBan&api_token=t2",
+    { method: "POST", body: JSON.stringify({ sng_id: "444" }) }
+  );
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(reco._getBlocked().tracks.has("444"), true);
+  assert.equal(cd.getSetting("reco:learnedGwBan")?.track?.method, "user.realBan");
+
+  // 4. Exclusions page scrape: track row with /track/40 + /artist/50 must NOT ban artist 50
+  const makeLink = (href, text) => ({ getAttribute: () => href, textContent: text });
+  const trackRow = { querySelectorAll: () => [makeLink("/track/40", "Song"), makeLink("/artist/50", "Artist 50")] };
+  const artistRow = { querySelectorAll: () => [makeLink("/artist/60", "Artist 60")] };
+  const nested = { parentElement: trackRow, querySelectorAll: () => [makeLink("/artist/50", "Artist 50")] };
+  ctx.document.querySelector = () => ({ querySelectorAll: () => [trackRow, nested, artistRow] });
+  const scraped = reco._scrapeExclusionsPage();
+  assert.equal(scraped, 2);
+  assert.equal(reco._getBlocked().tracks.has("40"), true);
+  assert.equal(reco._getBlocked().artists.has("50"), false);
+  assert.equal(reco._getBlocked().artists.has("60"), true);
+
+  reco._uninstallExclusionsHooks();
+});
+
+test("one dislike never counts its own transition as a second skip", () => {
+  for (const seconds of [1, 5]) {
+    for (const action of ["dislikeTrack", "dislikeArtist"]) {
+      const { cd, reco, rows, st } = mixRuntime();
+      st.song = { id: "1", artistId: "7" };
+      reco._flowPlusActive = true;
+      reco._flowPlusIds = new Set(["1", "2"]);
+      reco._lastMix = { tracks: [st.song, { id: "2" }] };
+      reco.generateMix = () => assert.fail("unexpected pivot");
+      cd.dz.next = () => { st.song = { id: "2", artistId: "8" }; return true; };
+      for (let i = 0; i < seconds; i++) reco._trackTick();
+      reco[action](st.song);
+      reco._trackTick();
+      assert.deepEqual(rows.map(row => row.outcome), ["dislike"]);
+      assert.equal(reco._session.consecutiveSkips, 1);
+      assert.equal(reco._activeTrack.id, "2");
+    }
+  }
+});
+
+test("native and direct bans require positive server acknowledgement", async () => {
+  const { cd, ctx, reco } = mixRuntime();
+  ctx.location = { hostname: "www.deezer.com" };
+  let result;
+  ctx.window.fetch = async () => ({
+    ok: true, clone() { return this; }, json: async () => ({ error: [], results: result })
+  });
+  reco._installExclusionsHooks();
+  ctx.fetch = ctx.window.fetch;
+  reco._gwToken = "mock";
+  for (result of [false, {}, { success: false }, { ok: false }, { unknown: 1 }]) {
+    await ctx.fetch("https://www.deezer.com/ajax/gw-light.php?method=user.customBan", { body: '{"SNG_ID":"44"}' });
+    const push = await reco.pushNativeExclusion("track", { id: "22" }, () => true);
+    assert.equal(push.ok, false);
+    assert.equal(reco._syncDiag.lastPushOk, false);
+    assert.equal(reco._getBlocked().tracks.has("44"), false);
+    assert.equal(cd.getSetting("reco:learnedGwBan"), undefined);
+  }
+  result = { success: true };
+  assert.equal((await reco.pushNativeExclusion("track", { id: "22" })).ok, true);
+});
+
+test("failed profile sync preserves diagnosis and excludes credentials", async () => {
+  const { reco, ctx } = mixRuntime();
+  ctx.location = { hostname: "www.deezer.com" };
+  ctx.fetch = async url => ({ ok: true, json: async () => url.includes("getUserData")
+    ? { results: { USER: { USER_ID: 1 }, checkForm: "mock_secret" } }
+    : { error: { METHOD: "mock_secret" }, results: {} } });
+  await reco.syncCloudHistory(true);
+  assert.match(reco._syncDiag.syncError, /история.*исключения/);
+  assert.doesNotMatch(JSON.stringify(reco._syncDiag), /mock_secret/);
+  assert.ok(!reco._cloudSyncAt);
+});
+
+test("fallback skip is independent of gateway latency and respects a changed song", async () => {
+  for (const moved of [false, true]) {
+    const { cd, reco, st } = mixRuntime();
+    const pending = Promise.withResolvers();
+    reco._gwToken = "mock";
+    reco._gwCall = () => pending.promise;
+    let skips = 0;
+    cd.dz.next = () => ++skips;
+    reco.dislikeTrack(st.song, { triggerNative: async () => false });
+    if (moved) st.song = { id: "2" };
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(skips, moved ? 0 : 1);
+    pending.resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(skips, moved ? 0 : 1);
+  }
+});
+
+test("undo survives repeated imports and restores rediscover and favorite candidates", async () => {
+  const { cd, reco, rows } = mixRuntime();
+  const song = { id: "77", artistId: "7", title: "Test", artist: "A" };
+  rows.push({ ...song, trackId: song.id, outcome: "like", at: Date.now() - 10 * 86400000 });
+  reco._blockTrack(song);
+  reco._undoBlock();
+  reco._blockArtist("8", "B");
+  reco._unblockArtist("8");
+  assert.equal(reco._mergeNativeExclusions(["77"], [{ id: "8" }]), 0);
+  cd.net.json = async () => ({ data: [] });
+  const played = [];
+  cd.dz.play = ids => { played.push(...ids); return true; };
+  await reco.generateMix("rediscover");
+  await reco.generateMix("foryou");
+  assert.deepEqual(played, ["77", "77"]);
+  reco._blockTrack(song);
+  reco._blockArtist("8", "B");
+  assert.ok(reco._getBlocked().tracks.has("77"));
+  assert.ok(reco._getBlocked().artists.has("8"));
+});
+
+test("Desktop routes exclusions through the locale hash and never bans artists on the tracks tab", async () => {
+  const { ctx, reco, mod, cd } = mixRuntime("player-controls");
+  const pc = mod("player-controls");
+  pc._CD = cd;
+  pc._triggerNativeFlowMenuAction = () => assert.fail("exclusions must not open the native player popover");
+  mod("flow").close = () => {};
+  ctx.location = ctx.window.location = { pathname: "/ru/", hash: "#/ru/" };
+  await pc._openExclusionsPage();
+  assert.equal(ctx.location.hash, "#/ru/exclusions/tracks");
+  const artist = { getAttribute: () => "/ru/#/ru/artist/123" };
+  ctx.document.querySelector = () => ({ querySelectorAll: () => [{ querySelectorAll: () => [artist] }] });
+  assert.equal(reco._scrapeExclusionsPage(), 0);
+  ctx.location.hash = "#/ru/exclusions/artists";
+  assert.equal(reco._scrapeExclusionsPage(), 1);
+});
+
+test("Desktop reads paginated recommendation edges and checks mutation ids and flags", async () => {
+  const { ctx, reco, cd } = mixRuntime();
+  const calls = [];
+  let bad = "";
+  const client = {
+    cache: {},
+    async query({ query, fetchPolicy }) {
+      assert.equal(fetchPolicy, "no-cache");
+      const list = query.definitions[0].selectionSet.selections[0].selectionSet.selections[1].selectionSet.selections[0];
+      const kind = list.name.value;
+      const more = kind === "tracks" && list.arguments.length === 1;
+      calls.push(kind);
+      return { data: { me: { bannedFromRecommendation: { [kind]: {
+        pageInfo: { hasNextPage: more, endCursor: "next" },
+        edges: [{ node: { id: kind === "artists" ? "99" : more ? "2" : "3", name: "Artist", isBannedFromRecommendation: true } }]
+      } } } } };
+    },
+    async mutate({ mutation }) {
+      const action = mutation.definitions[0].selectionSet.selections[0];
+      const kind = action.selectionSet.selections[0].name.value;
+      assert.equal(action.arguments[0].name.value, kind + "Id");
+      calls.push(action.name.value);
+      const banned = action.name.value.startsWith("ban");
+      return { data: { [action.name.value]: { [kind]: {
+        id: bad === "id" ? "404" : action.arguments[0].value.value,
+        isBannedFromRecommendation: bad === "flag" ? !banned : banned
+      } } } };
+    }
+  };
+  ctx.document.querySelector = () => ({ __reactFiber$test: { return: { memoizedProps: { value: { client } } } } });
+  assert.equal(await reco.syncNativeExclusions("1", "mock"), 3);
+  assert.deepEqual([...reco._getBlocked().tracks], ["2", "3"]);
+  assert.equal(cd.getSetting("reco:blockedArtistNames")["99"], "Artist");
+  assert.equal((await reco.pushNativeExclusion("track", { id: "2" })).ok, true);
+  assert.equal((await reco._unblockArtist("99")).ok, true);
+  assert.deepEqual(calls.slice(-2), ["banTrackFromRecommendation", "unbanArtistFromRecommendation"]);
+  for (bad of ["id", "flag"]) assert.equal((await reco.pushNativeExclusion("track", { id: "2" }, null, true)).ok, false);
+});
+
+test("native GraphQL ban and undo are reflected without echo", () => {
+  const { reco, rows } = mixRuntime();
+  reco._observeRecommendationData({ banTrackFromRecommendation: { track: { id: "33", isBannedFromRecommendation: true } } });
+  assert.ok(reco._getBlocked().tracks.has("33"));
+  reco._observeRecommendationData({ unbanTrackFromRecommendation: { track: { id: "33", isBannedFromRecommendation: false } } });
+  assert.equal(reco._getBlocked().tracks.has("33"), false);
+  assert.equal(reco._exclusionWrites.size, 0);
+  assert.equal(rows.length, 1);
+});
+
+test("track undo waits for an in-flight ban and falls back to typed removal", async () => {
+  const { reco, cd } = mixRuntime();
+  const pending = Promise.withResolvers();
+  const calls = [];
+  reco._gwToken = "mock";
+  reco._gwCall = async (method, body) => {
+    calls.push([method, { ...body }]);
+    if (method === "song.ban") return pending.promise;
+    return method === "user.removeExclusion" ? { success: true } : false;
+  };
+  reco._blockTrack({ id: "77" });
+  const undo = reco._undoBlock();
+  assert.equal(reco._getBlocked().tracks.has("77"), false);
+  assert.equal(calls.length, 1);
+  pending.resolve(true);
+  assert.equal((await undo).ok, true);
+  assert.deepEqual(calls, [
+    ["song.ban", { SNG_ID: "77" }],
+    ["song.unban", { SNG_ID: "77" }],
+    ["user.removeExclusion", { type: "song", id: "77" }]
+  ]);
+  assert.equal(reco._syncDiag.lastPushRemove, true);
+  assert.equal(reco._syncDiag.lastPushOk, true);
+  assert.equal(cd.getSetting("reco:lastBlock", null), null);
+  assert.equal(reco._exclusionWrites.size, 0);
+});
+
+test("artist removal stays local on gateway rejection and never issues a ban", async () => {
+  const { reco, cd } = mixRuntime();
+  cd.setSetting("reco:blockedArtists", ["8", "9"]);
+  reco._gwToken = "mock";
+  const calls = [];
+  reco._gwCall = async (method, body) => {
+    calls.push([method, { ...body }]);
+    return { success: false };
+  };
+  assert.equal((await reco._unblockArtist("8")).ok, false);
+  assert.deepEqual(calls, [["artist.unban", { ART_ID: "8" }], ["user.removeExclusion", { type: "artist", id: "8" }]]);
+  assert.deepEqual([...reco._getBlocked().artists], ["9"]);
+  assert.equal(reco._syncDiag.lastPushRemove, true);
+  assert.equal(reco._syncDiag.lastPushOk, false);
+});
+
+test("confirmed native removals are mirrored without echo and learned separately per kind", async () => {
+  const { reco, cd, ctx } = mixRuntime();
+  cd.setSetting("reco:blockedTracks", ["45", "46"]);
+  cd.setSetting("reco:lastBlock", { id: "46" });
+  cd.setSetting("reco:blockedArtists", ["8", "9"]);
+  const calls = [];
+  let success = false;
+  ctx.location = { hostname: "www.deezer.com" };
+  ctx.window.fetch = async (url, opts) => {
+    calls.push([new URL(url).searchParams.get("method"), JSON.parse(opts.body)]);
+    return { ok: true, clone() { return this; }, json: async () => ({ results: success }) };
+  };
+  reco._installExclusionsHooks();
+  ctx.fetch = ctx.window.fetch;
+  const remove = async (method, body) => {
+    await ctx.fetch("https://www.deezer.com/ajax/gw-light.php?api_token=mock&method=" + method, { body: JSON.stringify(body) });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await remove("user.removeExclusion", { type: "song", id: "45" });
+  assert.ok(reco._getBlocked().tracks.has("45"));
+  assert.equal(cd.getSetting("reco:learnedGwUnban"), undefined);
+  success = true;
+  await remove("user.removeExclusion", { type: "song", id: "45" });
+  await remove("user.unbanArtist", { artist_id: "8" });
+  assert.equal(calls.length, 3);
+  assert.deepEqual([...reco._getBlocked().tracks], ["46"]);
+  assert.deepEqual([...reco._getBlocked().artists], ["9"]);
+  assert.equal(cd.getSetting("reco:lastBlock").id, "46");
+  assert.equal(cd.getSetting("reco:learnedGwBan"), undefined);
+  await reco._undoBlock();
+  await reco._unblockArtist("9");
+  assert.deepEqual(calls.slice(3), [
+    ["user.removeExclusion", { type: "song", id: "46" }],
+    ["user.unbanArtist", { artist_id: "9" }]
+  ]);
+});
+
+test("immediate artist reblock follows the pending removal", async () => {
+  const { reco, cd } = mixRuntime();
+  cd.setSetting("reco:blockedArtists", ["8"]);
+  reco._gwToken = "mock";
+  const pending = Promise.withResolvers();
+  const calls = [];
+  reco._gwCall = async method => {
+    calls.push(method);
+    return method === "artist.unban" ? pending.promise : true;
+  };
+  const undo = reco._unblockArtist("8");
+  reco._blockArtist("8", "B");
+  assert.deepEqual(calls, ["artist.unban"]);
+  pending.resolve(true);
+  await undo;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ["artist.unban", "artist.ban"]);
+  assert.ok(reco._getBlocked().artists.has("8"));
+  assert.equal(reco._syncDiag.lastPushRemove, false);
+});
+
+test("pivot inserts the generated selection after the current song in the player and mix", async () => {
+  const { cd, reco, st, rows } = mixRuntime();
+  const ids = ["1", "2", "3", "4", "5"];
+  st.index = 2;
+  st.song = { id: "3" };
+  reco._flowPlusActive = true;
+  reco._flowPlusIds = new Set(ids);
+  reco._lastMix = { tracks: ids.map(id => ({ id })) };
+  rows.push({ trackId: "77", artistId: "7", artist: "A", outcome: "like", at: Date.now() - 86400000 });
+  cd.net.json = async () => ({ data: [] });
+  const calls = [];
+  cd.dz.raw = () => ({ getIndexSong: () => st.index, play: opts => calls.push(opts) });
+  await reco.adjustWave("auto_pivot");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].insertIndex, 3);
+  assert.equal(calls[0].autoplay, false);
+  assert.equal(calls[0].addNext, true);
+  assert.deepEqual([...calls[0].id], ["77"]);
+  assert.deepEqual(Array.from(reco._lastMix.tracks, t => t.id), ["1", "2", "3", "77", "4", "5"]);
+});
+
+test("undo block restores track ranking, failed native trigger still skips once, and fast 1s skips pivot upcoming queue", async () => {
+  const { cd, ctx, reco, st } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+
+  // 1. Undo block makes previously disliked track rankable again
+  reco._gwCall = async () => null;
+  reco._blockTrack({ id: "77", artistId: "7", title: "Undo Me", artist: "A" });
+  assert.equal(reco._getBlocked().tracks.has("77"), true);
+  reco._undoBlock();
+  assert.equal(reco._getBlocked().tracks.has("77"), false);
+  const profile = engine.buildProfile([{ trackId: "77", artistId: "7", outcome: "dislike", at: Date.now() - 86400000 }]);
+  const ranked = engine.rankCandidates([{ id: "77", artistId: "7", baseScore: 1 }], {
+    profile,
+    blockedTracks: reco._getBlocked().tracks,
+    unblockedTracks: new Set(cd.getSetting("reco:unblockedTracks", [])),
+    rnd: () => 0.5
+  });
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].id, "77");
+
+  // 2. Native Flow dislike with triggerNative returning false still calls next() once
+  let nexts = 0;
+  cd.dz.next = () => { nexts++; return true; };
+  reco._flowPlusActive = false;
+  st.song = { id: "88", artistId: "8", title: "S88", artist: "A8" };
+  reco.dislikeTrack(st.song, { triggerNative: async () => false });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(nexts, 1);
+
+  // 3. Two fast 1-second manual skips trigger auto_pivot with insertNext: true
+  reco._resetSessionState();
+  reco._flowPlusActive = true;
+  reco._flowPlusIds = new Set(["1", "2", "3"]);
+  let pivotOpts = null;
+  reco.generateMix = (_kind, opts) => { pivotOpts = opts; };
+  st.playing = true;
+  st.song = { id: "1", artistId: "A1", duration: 180 };
+  st.index = 0;
+  reco._trackTick(st); // 1s played
+  st.song = { id: "2", artistId: "A2", duration: 180 };
+  st.index = 1;
+  reco._trackTick(st); // flushes track 1 as fast skip #1, plays 1s of track 2
+  st.song = { id: "3", artistId: "A3", duration: 180 };
+  st.index = 2;
+  reco._trackTick(st); // flushes track 2 as fast skip #2 -> auto_pivot!
+  assert.equal(pivotOpts?.append, true);
+  assert.equal(pivotOpts?.insertNext, true);
+
+  // 4. Small artist pool (<= 5) still rotates seeds when clusterOffset > 0
+  const smallProfile = engine.buildProfile([
+    { trackId: "1", artistId: "A1", artist: "One", outcome: "complete", at: Date.now() - 86400000 },
+    { trackId: "2", artistId: "A2", artist: "Two", outcome: "complete", at: Date.now() - 86400000 },
+    { trackId: "3", artistId: "A3", artist: "Three", outcome: "complete", at: Date.now() - 86400000 }
+  ]);
+  const s = reco._resetSessionState();
+  const initialSeeds = reco._pickClusterSeeds(smallProfile, reco._getBlocked(), s, [], 5).map(a => a.id);
+  reco.adjustWave("change_style", { regenerate: false, silent: true });
+  const rotatedSeeds = reco._pickClusterSeeds(smallProfile, reco._getBlocked(), s, [], 5).map(a => a.id);
+  assert.notDeepEqual(initialSeeds, rotatedSeeds);
+});
+
+test("miniplayer dislike skips directly even when player-controls menu is active", () => {
+  const { cd, ctx } = runtime("reco", "player-controls", "miniplayer");
+  cd.addStyle = () => {};
+  ctx.document.addEventListener = ctx.document.removeEventListener = () => {};
+  ctx.window.addEventListener = ctx.window.removeEventListener = () => {};
+  let menuClicks = 0;
+  const menuBtn = { id: "cd-dislike-btn", click() { menuClicks++; } };
+  ctx.document.getElementById = id => (id === "cd-dislike-btn" ? menuBtn : null);
+  ctx.document.querySelector = () => null;
+  ctx.document.querySelectorAll = () => [];
+
+  const reco = cd.modules.get("reco");
+  const pc = cd.modules.get("player-controls");
+  const mp = cd.modules.get("miniplayer");
+  reco.setup(cd);
+  reco.active = true;
+  reco._gwCall = async () => null;
+  pc._CD = cd;
+  pc.active = true;
+  mp.setup(cd);
+
+  let skipped = 0;
+  cd.dz.state = () => ({ index: 0, song: { id: "55", artistId: "5", title: "Track 55", artist: "A" } });
+  cd.dz.next = () => { skipped++; return true; };
+
+  mp._triggerDislike();
+  assert.equal(menuClicks, 0);
+  assert.deepEqual([...cd.getSetting("reco:blockedTracks", [])], ["55"]);
+  assert.equal(skipped, 1);
+
+  mp.teardown(cd);
+  reco.teardown(cd);
+});
+
+test("unblocking artist clears dislike penalty, hotkey block avoids double skip, and reco-off artist ban waits for native action", async () => {
+  const { cd, reco, st, rows } = mixRuntime();
+  reco._gwCall = async () => null;
+
+  // 1. Unblocking an artist removes its dislike record from profile & ranking
+  const oldAt = Date.now() - 10 * 24 * 60 * 60 * 1000;
+  rows.push({ trackId: "90", artistId: "9", title: "Keep Me", artist: "Art9", duration: 180, playedSec: 180, outcome: "complete", at: oldAt });
+  reco.dislikeArtist({ id: "90", artistId: "9", title: "Keep Me", artist: "Art9" }, { skip: false, silent: true });
+  await reco._unblockArtist("9", true);
+  let played = null;
+  cd.dz.play = ids => { played = ids; return true; };
+  await reco.generateMix("rediscover", { silent: true });
+  assert.deepEqual([...played], ["90"]);
+
+  // 2. _blockTrack (hotkey/panel path with skip: false) marks active track disliked so switching does not count as a skip
+  reco._resetSessionState();
+  reco._flowPlusActive = true;
+  reco._flowPlusIds = new Set(["101", "102"]);
+  st.playing = true;
+  st.song = { id: "101", artistId: "11", title: "One", artist: "A11", duration: 180 };
+  st.index = 0;
+  reco._trackTick(st);
+  reco._blockTrack(st.song);
+  assert.equal(reco._session.consecutiveSkips, 1);
+  st.song = { id: "102", artistId: "12", title: "Two", artist: "A12", duration: 180 };
+  st.index = 1;
+  reco._trackTick(st);
+  assert.equal(reco._session.consecutiveSkips, 1);
+
+  // 3. player-controls ban_artist with reco inactive waits for native trigger before calling next()
+  const { cd: pcCd, mod } = runtime("player-controls");
+  const pc = mod("player-controls");
+  pc._CD = pcCd;
+  pc.active = true;
+  const order = [];
+  let resolveTrigger;
+  pc._triggerNativeFlowMenuAction = () => new Promise(r => {
+    order.push("trigger-start");
+    resolveTrigger = val => { order.push("trigger-done"); r(val); };
+  });
+  pcCd.dz.state = () => ({ index: 2, song: { id: "301", artistId: "31", title: "S", artist: "A" } });
+  pcCd.dz.next = () => { order.push("next"); return true; };
+  pc._handleDislikeMenuAction("ban_artist", { id: "301", artistId: "31", title: "S", artist: "A" });
+  assert.deepEqual(order, ["trigger-start"]);
+  resolveTrigger(false);
+  await new Promise(r => setTimeout(r, 15));
+  assert.deepEqual(order, ["trigger-start", "trigger-done", "next"]);
+});
+
 test("fullscreen lyrics suspend Flow until both canvas and document are visible", () => {
   const { cd, mod, ctx } = runtime("flow", "lyrics");
   const flow = mod("flow"), lyrics = mod("lyrics");

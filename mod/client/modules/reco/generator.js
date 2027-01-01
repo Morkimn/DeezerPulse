@@ -1,4 +1,149 @@
   Object.assign(window.CleanDeezer.modules.get("reco"), {
+    _session: null,
+
+    _resetSessionState() {
+      this._session = {
+        likedArtists: new Set(),
+        completedArtists: new Set(),
+        skippedArtists: new Map(),
+        dislikedArtists: new Set(),
+        recentTrackIds: new Set(),
+        vibeAnchor: null,
+        consecutiveSkips: 0,
+        favoriteBoost: false,
+        clusterOffset: 0
+      };
+      return this._session;
+    },
+
+    _ensureSession() {
+      return this._session || this._resetSessionState();
+    },
+
+    _recordSessionFeedback(kind, song) {
+      const s = this._ensureSession();
+      const aid = String(song?.artistId || "");
+      const tid = String(song?.id || "");
+      if (tid && kind !== "dislike_artist") s.recentTrackIds.add(tid);
+
+      if (kind === "like") {
+        s.consecutiveSkips = 0;
+        if (aid) {
+          s.likedArtists.add(aid);
+          s.skippedArtists.delete(aid);
+          s.vibeAnchor = { id: aid, name: String(song?.artist || ""), score: 6 };
+        }
+        return 0;
+      }
+      if (kind === "complete") {
+        s.consecutiveSkips = 0;
+        if (aid) {
+          s.completedArtists.add(aid);
+          if (!s.vibeAnchor) s.vibeAnchor = { id: aid, name: String(song?.artist || ""), score: 4 };
+        }
+        return 0;
+      }
+      if (kind === "skip") {
+        s.consecutiveSkips = (s.consecutiveSkips || 0) + 1;
+        if (aid) {
+          s.skippedArtists.set(aid, (s.skippedArtists.get(aid) || 0) + 1);
+          if (s.vibeAnchor?.id === aid) s.vibeAnchor = null;
+        }
+        return s.consecutiveSkips;
+      }
+      if (kind === "dislike" || kind === "dislike_artist") {
+        s.consecutiveSkips = (s.consecutiveSkips || 0) + 1;
+        if (aid) {
+          s.dislikedArtists.add(aid);
+          s.likedArtists.delete(aid);
+          s.completedArtists.delete(aid);
+          if (s.vibeAnchor?.id === aid) s.vibeAnchor = null;
+        }
+        return s.consecutiveSkips;
+      }
+      return s.consecutiveSkips;
+    },
+
+    adjustWave(action, { regenerate = true, silent = false } = {}) {
+      const CD = this._CD;
+      const s = this._ensureSession();
+
+      if (action === "more_favorites") {
+        s.favoriteBoost = true;
+        s.consecutiveSkips = 0;
+        if (!silent) CD?.toast("Flow+: подбираем больше любимых треков");
+        if (regenerate && this._flowPlusActive) {
+          return this.generateMix(this._lastKind || "foryou", { silent: true });
+        }
+        return true;
+      }
+
+      if (action === "change_style") {
+        s.favoriteBoost = false;
+        s.consecutiveSkips = 0;
+        s.clusterOffset = (s.clusterOffset || 0) + 1;
+        s.vibeAnchor = null;
+        s.likedArtists.clear();
+        s.completedArtists.clear();
+        if (!silent) CD?.toast("Flow+: меняем стиль волны");
+        if (regenerate && this._flowPlusActive) {
+          return this.generateMix(this._lastKind || "foryou", { silent: true });
+        }
+        return true;
+      }
+
+      if (action === "auto_pivot") {
+        s.consecutiveSkips = 0;
+        s.clusterOffset = (s.clusterOffset || 0) + 1;
+        s.vibeAnchor = null;
+        if (regenerate && this._flowPlusActive && !this._busy) {
+          return this.generateMix(this._lastKind || "foryou", { append: true, insertNext: true, silent: true });
+        }
+        return true;
+      }
+
+      return false;
+    },
+
+    _pickClusterSeeds(profile, blocked, session, favArtistsList, count = 5) {
+      const pool = [];
+      const seen = new Set();
+
+      // 1. Live vibe anchor from recent like/complete in this session
+      if (session?.vibeAnchor?.id && !blocked.artists.has(session.vibeAnchor.id) && !session.dislikedArtists?.has(session.vibeAnchor.id)) {
+        seen.add(session.vibeAnchor.id);
+        pool.push(session.vibeAnchor);
+      }
+
+      // 2. Top artists from local + cloud history
+      for (const a of RecoEngine.topArtists(profile, 24, blocked.artists)) {
+        if (seen.has(a.id) || session?.dislikedArtists?.has(a.id)) continue;
+        if ((session?.skippedArtists?.get(a.id) || 0) >= 2) continue;
+        seen.add(a.id);
+        pool.push(a);
+      }
+
+      // 3. Cloud favorite artists (broadens taste beyond recent plays)
+      for (const fa of favArtistsList || []) {
+        const id = String(fa?.id || "");
+        if (!id || seen.has(id) || blocked.artists.has(id) || session?.dislikedArtists?.has(id)) continue;
+        seen.add(id);
+        pool.push({ id, name: String(fa.name || ""), score: 2.5 });
+      }
+
+      if (!pool.length) return [];
+
+      // Even for small pools (<= count), rotate which subset leads the wave when clusterOffset > 0
+      const step = pool.length <= count ? 1 : Math.max(2, count - 1);
+      const offset = ((session?.clusterOffset || 0) * step) % pool.length;
+      const take = Math.min(pool.length, pool.length <= count && (session?.clusterOffset || 0) > 0 ? Math.max(1, Math.min(2, pool.length)) : count);
+      const picked = [];
+      for (let i = 0; i < take; i++) {
+        picked.push(pool[(offset + i) % pool.length]);
+      }
+      return picked;
+    },
+
     _mapApiTrack(t, reason, extra = null) {
       if (!t?.id) return null;
       return {
@@ -38,7 +183,7 @@
       );
     },
 
-    async generateMix(kind = "foryou", { filters = null, append = false, silent = false, seedArtist = null } = {}) {
+    async generateMix(kind = "foryou", { filters = null, append = false, insertNext = false, silent = false, seedArtist = null } = {}) {
       if (!this.active || (append && (this._busy || !this._flowPlusActive || !this._lastMix))) return;
       const run = this._run;
       const CD = this._CD;
@@ -53,11 +198,20 @@
       this._CD.renderPanel();
 
       try {
+        const session = this._ensureSession();
         const activeFilters = filters || this.getFlowFilters();
         const records = await RecoStore.all();
         if (!current()) return;
-        const profile = RecoEngine.buildProfile(records);
+        const unblockedTracks = new Set((CD.getSetting("reco:unblockedTracks", []) || []).map(String));
+        const unblockedArtists = new Set((CD.getSetting("reco:unblockedArtists", []) || []).map(String));
+        // Ignore undone dislikes before computing scores, recency and seed eligibility.
+        const profile = RecoEngine.buildProfile(records.filter(row =>
+          row?.outcome !== "dislike" ||
+          (!unblockedTracks.has(String(row.trackId)) && !unblockedArtists.has(String(row.artistId)))
+        ));
         const blocked = this._getBlocked();
+        const favArtistsList = CD.getSetting("reco:favoriteArtists", []) || [];
+        const favoriteArtists = new Set(favArtistsList.map((a) => String(a?.id || "")).filter(Boolean));
         const discovery = Math.max(0, Math.min(100, Number(CD.getSetting("reco:discovery", 35)))) / 100;
         const currentSong = CD.dz.state()?.song || null;
 
@@ -67,7 +221,7 @@
           const weekMs = 7 * 24 * 60 * 60 * 1000;
           const now = Date.now();
           for (const t of profile.tracks.values()) {
-            if (t.score <= 0) continue;
+            if (t.score <= 0 || t.dislikes > 0) continue;
             const oldEnough = now - t.lastAt > weekMs;
             candidates.push({
               id: t.id,
@@ -88,7 +242,7 @@
           } else if (kind === "seed" && currentSong?.artistId) {
             seeds = [{ id: currentSong.artistId, name: currentSong.artist, score: 5 }];
           } else {
-            seeds = RecoEngine.topArtists(profile, 8, blocked.artists);
+            seeds = this._pickClusterSeeds(profile, blocked, session, favArtistsList, 5);
             if (!seeds.length && currentSong?.artistId) {
               seeds = [{ id: currentSong.artistId, name: currentSong.artist, score: 3 }];
             }
@@ -98,6 +252,29 @@
           if (!seeds.length && !hasCuratedFilter && activeFilters.character !== "popular") {
             if (!silent) CD.toast("Пока мало данных — включите любой трек или выберите настроение в «Настроить».");
             return;
+          }
+
+          // Anchor the wave with familiar loved / high-score tracks (My Wave blend)
+          if (kind !== "discovery" && activeFilters.character !== "unfamiliar") {
+            const now = Date.now();
+            const minAgeMs = 12 * 60 * 60 * 1000;
+            const lovedCands = [...profile.tracks.values()]
+              .filter((t) => (t.likes > 0 || t.score >= 2.2) && t.dislikes === 0 && (t.plays === 0 || now - t.lastAt > minAgeMs))
+              .sort((a, b) => b.score - a.score)
+              .slice(0, session.favoriteBoost ? 24 : 12);
+            for (const t of lovedCands) {
+              candidates.push({
+                id: t.id,
+                title: t.title,
+                artistId: t.artistId,
+                artist: t.artist,
+                album: t.album,
+                cover: t.cover,
+                duration: t.duration,
+                reason: t.likes > 0 ? "Из любимых треков" : "Часто слушаешь",
+                baseScore: session.favoriteBoost ? 1.55 : 1.05
+              });
+            }
           }
 
           const effectiveDiscovery = kind === "discovery" ? Math.max(0.75, discovery) : discovery;
@@ -127,7 +304,9 @@
               }
 
               const rel = await CD.net.json(`https://api.deezer.com/artist/${seed.id}/related?limit=6`).catch(() => null);
-              const relArtists = (rel?.data || []).filter((a) => !blocked.artists.has(String(a.id))).slice(0, 3);
+              const relArtists = (rel?.data || [])
+                .filter((a) => !blocked.artists.has(String(a.id)) && !session.dislikedArtists?.has(String(a.id)))
+                .slice(0, 3);
               await Promise.all(
                 relArtists.map(async (ra) => {
                   const rTop = await CD.net.json(`https://api.deezer.com/artist/${ra.id}/top?limit=8`).catch(() => null);
@@ -200,6 +379,10 @@
           profile,
           blockedTracks: this._getBlocked().tracks,
           blockedArtists: this._getBlocked().artists,
+          unblockedTracks,
+          unblockedArtists,
+          favoriteArtists,
+          session,
           discovery: effectiveDiscovery,
           filters: activeFilters,
           excludeIds,
@@ -215,12 +398,28 @@
         this._lastKind = kind;
 
         if (append && this._lastMix?.tracks) {
-          if (CD.dz.queue(ids)) {
+          const queued = insertNext && typeof CD.dz.queueNext === "function"
+            ? CD.dz.queueNext(ids)
+            : CD.dz.queue(ids);
+          if (queued) {
+            let nextTracks;
+            if (insertNext) {
+              const curId = String(CD.dz.state()?.song?.id || "");
+              const curPos = this._lastMix.tracks.findIndex((t) => String(t.id) === curId);
+              const splitAt = curPos >= 0 ? curPos + 1 : 0;
+              nextTracks = [
+                ...this._lastMix.tracks.slice(0, splitAt),
+                ...tracks,
+                ...this._lastMix.tracks.slice(splitAt)
+              ].slice(0, 60);
+            } else {
+              nextTracks = [...this._lastMix.tracks, ...tracks].slice(-60);
+            }
             this._lastMix = {
               kind,
               at: Date.now(),
               filters: activeFilters,
-              tracks: [...this._lastMix.tracks, ...tracks].slice(-60)
+              tracks: nextTracks
             };
             for (const id of ids) this._flowPlusIds.add(id);
             CD.emit("reco:mix-updated", this._lastMix);

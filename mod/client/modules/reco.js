@@ -23,6 +23,7 @@
       else if (outcome === "like") base = 2.2;
       else if (outcome === "partial") base = 0.45;
       else if (outcome === "skip") base = -0.9;
+      else if (outcome === "dislike") base = -4.0;
       if (base && (source === "flow" || source === "flow_plus")) {
         return base * 1.2;
       }
@@ -66,11 +67,15 @@
           score: 0,
           plays: 0,
           skips: 0,
+          likes: 0,
+          dislikes: 0,
           lastAt: 0
         };
         t.score += w;
         if (r.outcome === "complete" || r.outcome === "partial") t.plays++;
         if (r.outcome === "skip") t.skips++;
+        if (r.outcome === "like") t.likes++;
+        if (r.outcome === "dislike") t.dislikes++;
         if ((Number(r.at) || 0) > t.lastAt) t.lastAt = Number(r.at) || 0;
         tracks.set(tid, t);
 
@@ -82,11 +87,15 @@
             score: 0,
             plays: 0,
             skips: 0,
+            likes: 0,
+            dislikes: 0,
             lastAt: 0
           };
           a.score += w;
           if (r.outcome === "complete" || r.outcome === "partial") a.plays++;
           if (r.outcome === "skip") a.skips++;
+          if (r.outcome === "like") a.likes++;
+          if (r.outcome === "dislike") a.dislikes++;
           if ((Number(r.at) || 0) > a.lastAt) a.lastAt = Number(r.at) || 0;
           artists.set(aid, a);
         }
@@ -106,6 +115,10 @@
       profile,
       blockedTracks = new Set(),
       blockedArtists = new Set(),
+      unblockedTracks = null,
+      unblockedArtists = null,
+      favoriteArtists = null,
+      session = null,
       discovery = 0.35,
       limit = 30,
       artistLimit = Math.max(2, Math.ceil(limit / 10)),
@@ -118,7 +131,7 @@
       const recentWindowMs = 6 * 60 * 60 * 1000;
       const f = filters && typeof filters === "object" ? filters : {};
       let effDiscovery = discovery;
-      if (f.character === "favorite") effDiscovery = Math.min(discovery, 0.12);
+      if (f.character === "favorite" || session?.favoriteBoost) effDiscovery = Math.min(discovery, 0.12);
       else if (f.character === "unfamiliar") effDiscovery = Math.max(discovery, 0.85);
 
       for (const c of candidates || []) {
@@ -126,12 +139,15 @@
         const aid = String(c.artistId || "");
         if (!id || blockedTracks.has(id) || (aid && blockedArtists.has(aid))) continue;
         if (excludeIds && excludeIds.has(id)) continue;
+        if (session?.recentTrackIds?.has(id)) continue;
 
         const tHist = profile?.tracks?.get(id);
         const aHist = aid ? profile?.artists?.get(aid) : null;
+        const isUnblocked = Boolean(unblockedTracks?.has(id));
+        const isArtistUnblocked = Boolean(aid && unblockedArtists?.has(aid));
 
         // Avoid repeating tracks played very recently
-        if (tHist && now - tHist.lastAt < recentWindowMs) continue;
+        if (tHist && tHist.plays > 0 && now - tHist.lastAt < recentWindowMs) continue;
 
         let score = Number(c.baseScore) || 1;
         const isNovelArtist = !aHist;
@@ -141,20 +157,38 @@
           score += effDiscovery * 1.4;
         } else {
           score += Math.tanh(aHist.score / 4) * (1.2 - effDiscovery * 0.6);
+          if (aHist.dislikes > 0 && !isUnblocked && !isArtistUnblocked) score -= Math.min(2.4, aHist.dislikes * 0.85);
         }
 
         if (isNovelTrack) {
           score += effDiscovery * 0.7;
+        } else if (tHist.dislikes > 0 && !isUnblocked && !isArtistUnblocked) {
+          score -= 1.8;
         } else if (tHist.skips > tHist.plays) {
           score -= 1.2;
         } else {
           const daysAgo = (now - tHist.lastAt) / (24 * 60 * 60 * 1000);
           score += Math.min(0.8, daysAgo / 14) * (1 - effDiscovery * 0.5);
+          if (tHist.likes > 0) score += 0.45 * (1 - effDiscovery * 0.4);
+        }
+
+        // Cloud favorite artist affinity
+        if (aid && favoriteArtists?.has(aid)) {
+          score += (f.character === "favorite" || session?.favoriteBoost) ? 1.1 : 0.55;
+        }
+
+        // Live session momentum (My Wave style real-time adaptation)
+        if (session && aid) {
+          if (session.dislikedArtists?.has(aid)) score -= 3.0;
+          const sessSkips = session.skippedArtists?.get(aid) || 0;
+          if (sessSkips > 0) score -= Math.min(3.2, sessSkips * 1.15);
+          if (session.likedArtists?.has(aid)) score += 0.85;
+          else if (session.completedArtists?.has(aid)) score += 0.4;
         }
 
         // Character filter scoring
-        if (f.character === "favorite") {
-          if (tHist && tHist.score > 0) score += 1.4;
+        if (f.character === "favorite" || session?.favoriteBoost) {
+          if (tHist && (tHist.score > 0 || tHist.likes > 0)) score += 1.4;
           if (aHist && aHist.score > 0) score += 0.9;
         } else if (f.character === "unfamiliar") {
           if (isNovelTrack) score += 1.1;
@@ -314,6 +348,7 @@
     setup(CD) {
       this._CD = CD;
       this._flowPlusIds = new Set();
+      this._resetSessionState?.();
       CD.registerTab("mixes", {
         title: "Flow+",
         group: "Рекомендации",
@@ -340,7 +375,9 @@
       };
       document.addEventListener?.("click", this._onLikeClick, true);
 
-      // Initial cloud history sync (includes mobile/web plays & loved tracks)
+      this._installExclusionsHooks?.();
+
+      // Initial cloud history + exclusions sync (includes mobile/web plays, loved tracks & native bans)
       this._cloudSyncTimer = setTimeout(() => {
         this.syncCloudHistory().catch(() => {});
       }, 2200);
@@ -356,6 +393,7 @@
       if (this._onHide) window.removeEventListener("pagehide", this._onHide);
       if (this._onLikeClick) document.removeEventListener?.("click", this._onLikeClick, true);
       this._onLikeClick = null;
+      this._uninstallExclusionsHooks?.();
       this._flowPlusActive = false;
       this._flowPlusIds?.clear?.();
       this._flushActive("stop");
@@ -401,23 +439,29 @@
     },
 
     _blockTrack(song) {
-      if (!song?.id) return;
-      const list = new Set((this._CD.getSetting("reco:blockedTracks", []) || []).map(String));
-      if (!list.has(String(song.id))) this._CD.setSetting("reco:lastBlock", { id: String(song.id), title: song.title });
-      list.add(String(song.id));
-      this._CD.setSetting("reco:blockedTracks", [...list]);
-      this._CD.toast(`Трек «${song.title}» добавлен в «Не рекомендовать».`);
-      this._CD.renderPanel();
+      if (this.dislikeTrack(song, { skip: false, silent: true })) {
+        this._CD.toast(`Трек «${song.title}» добавлен в «Не рекомендовать».`);
+      }
     },
 
-    _undoBlock() {
+    _undoBlock(nativeId = null) {
       const CD = this._CD;
       const last = CD.getSetting("reco:lastBlock", null);
-      if (!last) return;
-      CD.setSetting("reco:blockedTracks", CD.getSetting("reco:blockedTracks", []).filter(id => String(id) !== last.id));
-      CD.setSetting("reco:lastBlock", null);
-      CD.toast("Локальная блокировка снята");
+      const id = String(nativeId ?? last?.id ?? "");
+      if (!/^\d+$/.test(id)) return;
+      const isLast = String(last?.id) === id;
+      CD.setSetting("reco:blockedTracks", CD.getSetting("reco:blockedTracks", []).filter(x => String(x) !== id));
+      const unblocked = new Set((CD.getSetting("reco:unblockedTracks", []) || []).map(String));
+      unblocked.add(id);
+      CD.setSetting("reco:unblockedTracks", [...unblocked]);
+      this._session?.recentTrackIds?.delete?.(id);
+      if (isLast && last.artistId && !last.alreadyDisliked && !this._getBlocked().artists.has(last.artistId)) {
+        this._session?.dislikedArtists?.delete(last.artistId);
+      }
+      this._recentDislikeKeys?.delete?.(`track:${id}`);
+      if (isLast) CD.setSetting("reco:lastBlock", null);
       CD.renderPanel();
+      if (nativeId === null) return this._syncUnblock("track", id);
     },
 
     _snooze(song) {
@@ -430,22 +474,24 @@
     },
 
     _blockArtist(artistId, artistName) {
-      if (!artistId) return;
-      const id = String(artistId);
-      const list = new Set((this._CD.getSetting("reco:blockedArtists", []) || []).map(String));
-      list.add(id);
-      const names = { ...(this._CD.getSetting("reco:blockedArtistNames", {}) || {}), [id]: artistName || id };
-      this._CD.setSetting("reco:blockedArtists", [...list]);
-      this._CD.setSetting("reco:blockedArtistNames", names);
-      this._CD.toast(`Артист «${artistName || id}» добавлен в «Не рекомендовать».`);
-      this._CD.renderPanel();
+      if (this.dislikeArtist({ artistId, artist: artistName }, { skip: false, silent: true })) {
+        this._CD.toast(`Артист «${artistName || artistId}» добавлен в «Не рекомендовать».`);
+      }
     },
 
-    _unblockArtist(artistId) {
+    _unblockArtist(artistId, fromNative = false) {
       const id = String(artistId);
+      if (!/^\d+$/.test(id)) return;
       const list = (this._CD.getSetting("reco:blockedArtists", []) || []).map(String).filter((x) => x !== id);
       this._CD.setSetting("reco:blockedArtists", list);
+      const restored = new Set((this._CD.getSetting("reco:unblockedArtists", []) || []).map(String));
+      restored.add(id);
+      this._CD.setSetting("reco:unblockedArtists", [...restored]);
+      this._session?.dislikedArtists?.delete?.(id);
+      this._session?.skippedArtists?.delete?.(id);
+      this._recentDislikeKeys?.delete?.(`artist:${id}`);
       this._CD.renderPanel();
+      if (!fromNative) return this._syncUnblock("artist", id);
     },
 
     async _render(el) {
@@ -504,7 +550,7 @@
       if (lastBlock) {
         const undo = document.createElement("button");
         undo.className = "cd-btn secondary";
-        undo.textContent = "Отменить локальный дизлайк · " + lastBlock.title;
+        undo.textContent = "Снять блокировку в Flow+ и Deezer · " + (lastBlock.title || lastBlock.id);
         undo.onclick = () => this._undoBlock();
         topCard.appendChild(undo);
       }
@@ -575,9 +621,44 @@
           type: "toggle",
           label: "Автопропуск чёрного списка везде",
           hint: "Автоматически пропускать скрытые треки и артистов даже в обычном Flow и чужих плейлистах",
-          default: false
+          default: true
         }
       ]);
+      const syncBtn = document.createElement("button");
+      syncBtn.type = "button";
+      syncBtn.className = "cd-btn secondary";
+      syncBtn.style.marginTop = "8px";
+      syncBtn.textContent = "↻ Синхронизировать исключения и историю Deezer";
+      syncBtn.addEventListener("click", async () => {
+        if (this._cloudSyncBusy) return CD.toast("Синхронизация уже идёт");
+        if (CD.getSetting("reco:cloudSync", true) === false) return CD.toast("Синхронизация отключена");
+        syncBtn.disabled = true;
+        const n = await this.syncCloudHistory(true).catch(() => 0);
+        const excl = Number(this._syncDiag?.exclusionsAdded) || 0;
+        syncBtn.disabled = false;
+        const total = n + excl;
+        CD.toast(this._syncDiag?.syncError || (total > 0 ? `Синхронизировано: история ${n}, исключения ${excl}` : "История и исключения уже актуальны"));
+        CD.renderPanel();
+      });
+      blkCard.appendChild(syncBtn);
+      if (this._syncDiag && (this._syncDiag.lastSyncAt || this._syncDiag.lastPushAt || this._syncDiag.lastError || this._syncDiag.syncError)) {
+        const d = this._syncDiag;
+        const parts = [];
+        if (d.lastSyncAt) {
+          parts.push(`Синхр.: ${new Date(d.lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (ист. +${d.historyAdded || 0}, искл. +${d.exclusionsAdded || 0})`);
+        }
+        if (d.syncError) parts.push(d.syncError);
+        if (d.lastPushAt) {
+          const action = d.lastPushRemove ? "снятие блокировки" : "блокировку";
+          parts.push((d.lastPushOk ? "Deezer подтвердил " : "Deezer не подтвердил ") + action);
+        }
+        if (d.lastError) parts.push(`Ошибка: ${d.lastError}`);
+        const diagEl = document.createElement("div");
+        diagEl.className = "cd-muted";
+        diagEl.style.cssText = "font-size:11px;margin-top:6px";
+        diagEl.textContent = parts.join(" · ");
+        blkCard.appendChild(diagEl);
+      }
       if (blocked.artists.size > 0) {
         const wrap = document.createElement("div");
         wrap.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:12px";
@@ -586,7 +667,7 @@
           pill.type = "button";
           pill.className = "cd-btn secondary";
           pill.textContent = `${blocked.artistNames[aid] || aid} ×`;
-          pill.title = "Убрать из чёрного списка";
+          pill.title = "Снять блокировку исполнителя в Flow+ и Deezer";
           pill.addEventListener("click", () => this._unblockArtist(aid));
           wrap.appendChild(pill);
         }

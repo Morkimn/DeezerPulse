@@ -164,10 +164,13 @@
     },
 
     _triggerDislike() {
-      const btn =
-        document.getElementById("cd-dislike-btn") ||
-        document.querySelector('#page_player [data-testid="dislike_button"], #page_player [data-testid="dont_recommend_button"], #page_player [data-testid*="dislike"]');
-      if (btn) {
+      const pc = this._CD.modules.get("player-controls");
+      if (pc?.active && typeof pc._onDislike === "function") {
+        pc._onDislike();
+        return;
+      }
+      const btn = document.querySelector('#page_player [data-testid="dislike_button"], #page_player [data-testid="dont_recommend_button"], #page_player [data-testid*="dislike"]');
+      if (btn && btn.id !== "cd-dislike-btn") {
         btn.click();
         return;
       }
