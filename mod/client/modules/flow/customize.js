@@ -191,6 +191,23 @@
             </div>
           `
           : `
+            <div class="cd-flow-quick" role="group" aria-label="Быстрые настройки Flow+">
+              <label for="cd-flow-discovery">
+                <span>Новые треки</span>
+                <output for="cd-flow-discovery"></output>
+                <input type="range" id="cd-flow-discovery" min="0" max="100" step="5" aria-label="Новые треки">
+              </label>
+              <label class="cd-flow-diversity" for="cd-flow-artist-limit">
+                <span>Разнообразие артистов</span>
+                <output for="cd-flow-artist-limit"></output>
+                <input type="range" id="cd-flow-artist-limit" min="0" max="2" step="1" aria-label="Разнообразие артистов">
+              </label>
+              <label>
+                <span>Бесконечный поток</span>
+                <input type="checkbox" role="switch" id="cd-flow-infinite">
+              </label>
+            </div>
+
             <div class="cd-flow-sec-label">По занятию</div>
             <div class="cd-flow-chip-row" data-sec="activity">
               ${ACTIVITIES.map((a) => `<button type="button" class="cd-flow-chip" data-val="${a.id}">${a.label}</button>`).join("")}
@@ -247,7 +264,7 @@
             <div class="cd-flow-modal-head">
               <div class="cd-flow-modal-title">Настроить ${isNative ? "Flow" : "Flow+"}</div>
               <div class="cd-flow-modal-btns">
-                <button type="button" class="cd-flow-round-btn" id="cd-flow-reset-btn" title="Сбросить фильтры">↻</button>
+                <button type="button" class="cd-flow-round-btn" id="cd-flow-reset-btn" title="${isNative ? "Сбросить фильтры" : "Сбросить фильтры и настройки Flow+"}">↻</button>
                 <button type="button" class="cd-flow-round-btn" id="cd-flow-close-btn" title="Закрыть">×</button>
               </div>
             </div>
@@ -372,9 +389,54 @@
           if (isNative && group.id === "cd-flow-genre-row") return;
           bindSectionButtons(group);
         });
+        let resetQuickSettings;
         if (isNative) {
           renderNativeGenreRow();
           backdrop.querySelector("#cd-flow-genre-search")?.addEventListener("input", () => renderGenreSearchResults());
+        } else {
+          const bindRange = (id, key, fallback, suffix) => {
+            const input = backdrop.querySelector("#" + id);
+            const output = backdrop.querySelector(`output[for="${id}"]`);
+            input.value = CD.getSetting(key, fallback);
+            const showValue = () => {
+              input.style.setProperty("--progress", input.value / 100);
+              output.textContent = input.value + suffix;
+              input.setAttribute("aria-valuetext", output.textContent);
+            };
+            showValue();
+            input.addEventListener("input", showValue);
+            input.addEventListener("change", () => CD.setSetting(key, Number(input.value)));
+            return () => {
+              input.value = fallback;
+              showValue();
+              CD.setSetting(key, fallback);
+            };
+          };
+          const resetDiscovery = bindRange("cd-flow-discovery", "reco:discovery", 35, "%");
+          const diversity = backdrop.querySelector("#cd-flow-artist-limit");
+          const level = backdrop.querySelector('output[for="cd-flow-artist-limit"]');
+          const limits = [6, 3, 1];
+          const showDiversity = (limit) => {
+            const index = limit >= 5 ? 0 : limit >= 3 ? 1 : 2;
+            diversity.value = index;
+            diversity.style.setProperty("--progress", index / 2);
+            level.textContent = ["Низкое", "Среднее", "Высокое"][index];
+            diversity.title = `Лимит на одного артиста — ${limit} из 30`;
+            diversity.setAttribute("aria-valuetext", level.textContent + ". " + diversity.title);
+          };
+          showDiversity(CD.getSetting("reco:artistLimit", 3));
+          diversity.addEventListener("input", () => showDiversity(limits[diversity.value]));
+          diversity.addEventListener("change", () => CD.setSetting("reco:artistLimit", limits[diversity.value]));
+          const infinite = backdrop.querySelector("#cd-flow-infinite");
+          infinite.checked = CD.getSetting("reco:infiniteWave", true) !== false;
+          infinite.addEventListener("change", () => CD.setSetting("reco:infiniteWave", infinite.checked));
+          resetQuickSettings = () => {
+            resetDiscovery();
+            showDiversity(3);
+            CD.setSetting("reco:artistLimit", 3);
+            infinite.checked = true;
+            CD.setSetting("reco:infiniteWave", true);
+          };
         }
 
         backdrop.querySelectorAll(".cd-flow-pal-opt").forEach((btn) => {
@@ -391,6 +453,7 @@
           if (isNative) {
             draft.mood = draft.genre = null;
           } else {
+            resetQuickSettings();
             draft.activity = draft.character = draft.mood = draft.language = null;
           }
           saveDraft();

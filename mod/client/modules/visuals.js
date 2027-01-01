@@ -670,6 +670,19 @@
           }
         },
         {
+          key: "flow:visualizer",
+          type: "select",
+          label: "Визуализатор Flow",
+          hint: "Меняет анимацию в Flow и Flow+. Палитра выбирается отдельно.",
+          default: "cloud",
+          options: [
+            { value: "classic", label: "Классическое облако" },
+            { value: "cloud", label: "Мягкое облако" },
+            { value: "live", label: "Живое облако" },
+            { value: "waves", label: "Световые волны" }
+          ]
+        },
+        {
           key: "flow:paletteMode",
           type: "select",
           label: "Палитра визуализатора Flow",

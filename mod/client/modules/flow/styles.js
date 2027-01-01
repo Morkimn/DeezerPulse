@@ -899,6 +899,85 @@
         .cd-flow-mood-grid-3 {
           grid-template-columns: repeat(3, minmax(0, 1fr));
         }
+        .cd-flow-quick {
+          display: grid;
+          gap: 16px;
+          margin-bottom: 20px;
+          font-size: 14px;
+          font-weight: 600;
+        }
+        .cd-flow-quick label {
+          display: grid;
+          grid-template-columns: 1fr auto;
+          align-items: center;
+          gap: 8px;
+          cursor: pointer;
+        }
+        .cd-flow-quick input {
+          margin: 0;
+          accent-color: #a238ff;
+          cursor: pointer;
+        }
+        .cd-flow-quick output {
+          color: #c39bff;
+          font-weight: 700;
+          text-align: right;
+          font-variant-numeric: tabular-nums;
+        }
+        body.cd-light-theme .cd-flow-quick output { color: #6922a8; }
+        .cd-flow-quick input[type="range"] {
+          --fill: calc(15px + (100% - 30px) * var(--progress, 0));
+          --spacing: calc((100% - 30px) / 10);
+          --rail: #48484f;
+          --dot: #ffffff70;
+          grid-column: 1 / -1;
+          appearance: none;
+          width: 100%;
+          min-width: 0;
+          height: 32px;
+          background: transparent;
+          border-radius: 999px;
+        }
+        body.cd-light-theme .cd-flow-quick input[type="range"] {
+          --rail: #e2e2e8;
+          --dot: #24203348;
+        }
+        .cd-flow-diversity input[type="range"] { --spacing: calc((100% - 30px) / 2); }
+        .cd-flow-quick input[type="range"]::-webkit-slider-runnable-track {
+          height: 26px;
+          border-radius: 999px;
+          background:
+            radial-gradient(circle, var(--dot) 1.7px, transparent 2.4px) center / var(--spacing) 100% repeat-x,
+            linear-gradient(to right, #a238ff, #9253ff var(--fill), var(--rail) var(--fill));
+        }
+        .cd-flow-quick input[type="range"]::-webkit-slider-thumb {
+          appearance: none;
+          width: 30px;
+          height: 30px;
+          margin-top: -2px;
+          border-radius: 50%;
+          background: white;
+          box-shadow: 0 1px 5px #0004, 0 0 0 1px #0001;
+        }
+        .cd-flow-quick input[type="range"]:focus-visible { outline: 2px solid #a238ff; outline-offset: 3px; }
+        .cd-flow-quick input[type="checkbox"] {
+          appearance: none;
+          width: 34px;
+          height: 20px;
+          border-radius: 12px;
+          background: #797983;
+        }
+        .cd-flow-quick input[type="checkbox"]::before {
+          content: "";
+          display: block;
+          width: 14px;
+          height: 14px;
+          margin: 3px;
+          border-radius: 50%;
+          background: white;
+        }
+        .cd-flow-quick input:checked { background: #a238ff; }
+        .cd-flow-quick input:checked::before { transform: translateX(14px); }
         .cd-flow-pal-inline {
           display: flex;
           align-items: center;

@@ -209,6 +209,72 @@ test("Flow module defaults to Flow, switches to Flow+, and resolves Deezer/cover
   assert.equal(coverPal.length, 3);
 });
 
+test("Flow+ quick controls share settings, persist on close and stay out of native Flow", () => {
+  const { cd, ctx, flow } = mixRuntime();
+  ctx.document.body = { appendChild() {} };
+  ctx.document.createElement = () => {
+    const nodes = new Map();
+    return {
+      remove() {}, addEventListener() {}, querySelectorAll: () => [],
+      querySelector(selector) {
+        const attr = selector.startsWith("#") ? `id="${selector.slice(1)}"` : selector.slice(7, -1);
+        if (!this.innerHTML.includes(attr) || selector === "#cd-flow-genre-row") return null;
+        if (!nodes.has(selector)) nodes.set(selector, {
+          style: { setProperty(key, value) { this[key] = value; } },
+          setAttribute() {}, addEventListener(event, fn) { this[event] = fn; }
+        });
+        return nodes.get(selector);
+      }
+    };
+  };
+  flow._openCustomize();
+  assert.doesNotMatch(flow._modalEl.innerHTML, /cd-flow-quick/);
+  flow._closeCustomize();
+  flow.setMode("flow_plus");
+  cd.setSetting("reco:discovery", 60);
+  flow._openCustomize();
+  const get = selector => flow._modalEl.querySelector(selector);
+  const discovery = get("#cd-flow-discovery");
+  const limit = get("#cd-flow-artist-limit");
+  const infinite = get("#cd-flow-infinite");
+  assert.equal(get('output[for="cd-flow-discovery"]').textContent, "60%");
+  const level = () => get('output[for="cd-flow-artist-limit"]').textContent;
+  assert.equal(level(), "Среднее");
+  assert.equal(infinite.checked, true);
+  discovery.value = "45";
+  discovery.input();
+  assert.equal(discovery.style["--progress"], 0.45);
+  assert.equal(get('output[for="cd-flow-discovery"]').textContent, "45%");
+  discovery.change();
+  for (const [position, label, cap] of [[0, "Низкое", 6], [1, "Среднее", 3], [2, "Высокое", 1]]) {
+    limit.value = String(position);
+    limit.input();
+    assert.equal(limit.style["--progress"], position / 2);
+    assert.equal(level(), label);
+    limit.change();
+    assert.equal(cd.getSetting("reco:artistLimit"), cap);
+  }
+  infinite.checked = false;
+  infinite.change();
+  flow._closeCustomize();
+  assert.equal(cd.getSetting("reco:discovery"), 45);
+  assert.equal(cd.getSetting("reco:artistLimit"), 1);
+  assert.equal(cd.getSetting("reco:infiniteWave"), false);
+  cd.setSetting("reco:artistLimit", 8);
+  flow._openCustomize();
+  assert.equal(get("#cd-flow-infinite").checked, false);
+  assert.equal(level(), "Низкое");
+  assert.equal(cd.getSetting("reco:artistLimit"), 8);
+  assert.doesNotMatch(flow._modalEl.innerHTML, /cd-flow-quick-head|cd-flow-quick-reset/);
+  get("#cd-flow-reset-btn").click();
+  assert.equal(get('output[for="cd-flow-discovery"]').textContent, "35%");
+  assert.equal(level(), "Среднее");
+  assert.equal(get("#cd-flow-infinite").checked, true);
+  assert.equal(cd.getSetting("reco:discovery"), 35);
+  assert.equal(cd.getSetting("reco:artistLimit"), 3);
+  assert.equal(cd.getSetting("reco:infiniteWave"), true);
+});
+
 test("native Flow wins over pending Flow+ startup and refill", async () => {
   for (const append of [false, true]) {
     const { cd, ctx, reco, flow, st } = mixRuntime();

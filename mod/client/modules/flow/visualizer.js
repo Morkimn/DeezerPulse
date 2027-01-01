@@ -12,7 +12,7 @@
       }
     `;
 
-    // Organic audio-reactive liquid metaball/orb shader
+    const VIZ_MODES = ["classic", "cloud", "live", "waves"];
     const FRAG_SRC = `
       precision highp float;
       varying vec2 v_uv;
@@ -24,6 +24,38 @@
       uniform float u_bass;
       uniform float u_mid;
       uniform float u_high;
+      uniform float u_mode;
+
+      vec2 ribbon(float d) {
+        float body = 1.0 - smoothstep(0.0, 0.105, abs(d + 0.045));
+        float rim = 1.0 - smoothstep(0.0, 0.014, abs(d));
+        return vec2(body, rim);
+      }
+
+      vec4 waves(vec2 p, float t, float fade) {
+        float r = length(p);
+        if (r > 0.58) return vec4(0.0);
+        vec2 n = p / max(r, 0.001);
+        vec2 n2 = vec2(n.x * n.x - n.y * n.y, 2.0 * n.x * n.y);
+        vec2 n3 = vec2(dot(n2, vec2(n.x, -n.y)), dot(n2, n.yx));
+        float roll = dot(n2, vec2(cos(t), sin(t)));
+        float fold = dot(n3, vec2(sin(t * 1.4), cos(t * 1.4)));
+        float light = dot(n, vec2(cos(t * 0.8), sin(t * 0.8)));
+        float radius = 0.317 + 0.052 * u_bass;
+        float wave = (0.036 + 0.018 * u_mid) * roll;
+        vec2 front = ribbon(r - radius - wave - 0.033 * fold);
+        vec2 back = ribbon(r - radius + wave + 0.022 * fold - 0.016 * light);
+        vec3 silk = mix(u_c3, u_c2, smoothstep(-0.85, 0.85, light));
+        vec3 base = mix(u_c1, silk, 0.35 + 0.25 * fold);
+        float halo = 1.0 - smoothstep(radius - 0.09, radius + 0.21, r);
+        float core = 1.0 - smoothstep(0.15, radius, r);
+        vec3 col = base * (0.68 - 0.32 * core);
+        col += silk * front.x * 0.56 + u_c1 * back.x * 0.42;
+        float shine = front.y * (0.55 + 0.35 * light) + back.y * (0.35 - 0.25 * light);
+        col += (vec3(0.54) + silk * 0.46) * shine * (0.62 + u_high);
+        float alpha = min(1.0, halo + 0.42 * (front.x + back.x)) * fade;
+        return vec4(min(col, vec3(1.0)) * alpha, alpha);
+      }
 
       float hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -54,11 +86,28 @@
         vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
         vec2 p = (v_uv - 0.5) * aspect;
         float t = u_time;
+        float edgeFade = 1.0 - smoothstep(0.42, 0.50, max(abs(v_uv.x - 0.5), abs(v_uv.y - 0.5)));
+        if (u_mode == 3.0) {
+          gl_FragColor = waves(p, t, edgeFade);
+          return;
+        }
+        bool classic = u_mode == 0.0;
+        bool live = u_mode == 2.0;
+        // Skip the empty sides of wide canvases before sampling noise.
+        if (abs(p.x) > (classic ? 1.1 : 0.84)) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+        if (!classic) p.x *= live ? 0.82 : 0.90;
+        if (live) {
+          p.y += sin(p.x * 6.0 + t * 1.8) * (0.036 + 0.045 * u_mid);
+          t *= 1.24;
+        }
 
         // Domain-warped polar distortion for organic liquid edges
         float n1 = fbm(p * 2.6 + vec2(t * 0.65, -t * 0.45));
         float n2 = fbm(p * 3.4 - vec2(t * 0.5, t * 0.72) + n1 * 1.4);
-        vec2 warp = p + (vec2(n1, n2) - 0.5) * (0.26 + u_bass * 0.22);
+        vec2 warp = p + (vec2(n1, n2) - 0.5) * (0.26 + u_bass * (classic ? 0.22 : 0.16));
 
         // Core liquid blob + orbiting satellite lobes
         float r0 = length(warp);
@@ -66,7 +115,8 @@
         float r2 = length(warp - vec2(sin(t * 0.7 + 2.1) * 0.16, cos(t * 0.85 + 1.3) * 0.14));
         float r3 = length(warp - vec2(cos(t * 0.6 + 4.2) * 0.15, sin(t * 0.75 + 3.5) * 0.13));
 
-        float rad = 0.30 + u_bass * 0.10;
+        float rad = 0.30 + u_bass * (classic ? 0.10 : 0.075);
+        if (live) rad = 0.275 + u_bass * 0.125;
         float field =
           exp(-r0 * r0 / (rad * rad * 0.95)) * 1.15 +
           exp(-r1 * r1 / (rad * rad * 0.58)) * 0.68 +
@@ -77,14 +127,27 @@
         float glow = smoothstep(0.03, 0.60, field) * 0.48;
 
         // Multi-color fluid blend
-        float m1 = clamp(n1 * 1.15 + sin(t * 0.5 + p.x * 3.0) * 0.2, 0.0, 1.0);
-        float m2 = clamp(n2 * 1.2 + cos(t * 0.4 - p.y * 3.0) * 0.2, 0.0, 1.0);
+        float m1 = classic ? n1 * 1.15 : (n1 - 0.46) * 1.85 + 0.48;
+        float m2 = classic ? n2 * 1.2 : (n2 - 0.46) * 1.65 + 0.44;
+        m1 = clamp(m1 + sin(t * 0.5 + p.x * 3.0) * 0.2, 0.0, 1.0);
+        m2 = clamp(m2 + cos(t * 0.4 - p.y * 3.0) * 0.2, 0.0, 1.0);
         vec3 col = mix(u_c1, u_c2, m1);
-        col = mix(col, u_c3, m2 * 0.68);
+        col = mix(col, u_c3, m2 * (classic ? 0.68 : 0.82));
+        if (live) {
+          // Reuse the two noise fields for drifting folds of light.
+          float drift = sin(9.0 * warp.y + 6.0 * n1 - 3.0 * n2 + t * 1.7);
+          float mist = noise(warp * 9.0 + vec2(t, -t) * 0.35);
+          float depth = smoothstep(-0.8, 1.15, drift + mist - 0.5);
+          col = mix(col, mix(u_c3 * 0.55, mix(u_c1, u_c2, m1), depth), 0.72);
+          col += (0.26 + u_high * 0.4) * smoothstep(0.65, 1.4, drift + mist * 0.6)
+               * mix(u_c2, vec3(1.0), 0.65);
+          mask = smoothstep(0.12, 1.12, field * (0.75 + mist * 0.55));
+          glow = smoothstep(0.01, 0.55, field) * (0.32 + depth * 0.34);
+        }
         col += (u_c1 * 0.35 + u_c2 * 0.25) * u_high * 0.55;
 
         // Transparent edges so the orb floats seamlessly over any Deezer theme
-        float edgeFade = 1.0 - smoothstep(0.42, 0.50, max(abs(v_uv.x - 0.5), abs(v_uv.y - 0.5)));
+        if (!classic) edgeFade *= 1.0 - smoothstep(live ? 0.56 : 0.68, live ? 0.68 : 0.75, abs(p.x));
         float alpha = clamp((glow + mask * 0.98) * edgeFade, 0.0, 1.0);
         vec3 outCol = clamp(col * (0.95 + u_bass * 0.25), 0.0, 1.0);
         gl_FragColor = vec4(outCol * alpha, alpha);
@@ -211,6 +274,7 @@
           gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
           this._vizUniforms = {
             time: gl.getUniformLocation(prog, "u_time"),
+            mode: gl.getUniformLocation(prog, "u_mode"),
             res: gl.getUniformLocation(prog, "u_res"),
             c1: gl.getUniformLocation(prog, "u_c1"),
             c2: gl.getUniformLocation(prog, "u_c2"),
@@ -240,25 +304,42 @@
         }
       },
 
-      _drawFlow2d(canvas, t, c1, c2, c3, bass) {
+      _drawFlow2d(canvas, t, c1, c2, c3, bass, mode) {
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
         const w = canvas.width, h = canvas.height;
         ctx.clearRect(0, 0, w, h);
 
         const toRgba = (c, a) => `rgba(${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)}, ${a})`;
-        const scale = 1 + bass * 0.35;
+        const scale = 1 + bass * (mode === "waves" ? 0.14 : 0.35);
+        if (mode === "live") t *= 1.6;
         const orbs = [
           { x: 0.5 + Math.cos(t * 0.7) * 0.06, y: 0.5 + Math.sin(t * 0.8) * 0.06, r: 0.34 * scale, c: c1 },
           { x: 0.46 + Math.sin(t * 0.9 + 1.5) * 0.08, y: 0.52 + Math.cos(t * 0.6) * 0.08, r: 0.28 * scale, c: c2 },
           { x: 0.54 + Math.cos(t * 0.6 + 3.1) * 0.08, y: 0.47 + Math.sin(t * 0.75 + 2.0) * 0.08, r: 0.26 * scale, c: c3 }
         ];
+        if (mode === "live") {
+          for (let i = 0; i < 4; i++) {
+            const phase = t + i * Math.PI / 2;
+            orbs.push({ x: 0.5 + Math.cos(phase) * 0.13, y: 0.5 + Math.sin(phase * 2) * 0.16,
+              r: 0.14 * scale, c: i % 2 ? c2 : c3 });
+          }
+        }
         ctx.globalCompositeOperation = "lighter";
         for (const o of orbs) {
-          const cx = o.x * w, cy = o.y * h, rad = Math.max(60, o.r * Math.min(w, h));
+          const spread = mode === "cloud" ? 1.35 : mode === "waves" ? 0.35 : 1;
+          const cx = (0.5 + (o.x - 0.5) * spread) * w, cy = o.y * h;
+          const rad = (mode === "waves" ? 0.4 * scale : o.r) * Math.min(w, h);
           const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-          g.addColorStop(0, toRgba(o.c, 0.85));
-          g.addColorStop(0.55, toRgba(o.c, 0.3));
+          if (mode === "waves") {
+            g.addColorStop(0, toRgba(o.c, 0.14));
+            g.addColorStop(0.55, toRgba(o.c, 0.21));
+            g.addColorStop(0.77, toRgba(o.c, 0.64 + this._vizHigh * 0.22));
+            g.addColorStop(0.8, toRgba(o.c, 0.28));
+          } else {
+            g.addColorStop(0, toRgba(o.c, 0.85));
+            g.addColorStop(0.55, toRgba(o.c, 0.3));
+          }
           g.addColorStop(1, toRgba(o.c, 0));
           ctx.fillStyle = g;
           ctx.beginPath();
@@ -320,18 +401,18 @@
           const state = CD._lastState;
           const playing = Boolean(state?.playing);
           const eco = CD.getSetting("system:eco", true) !== false;
-          const targetFps = playing ? (eco ? 45 : 60) : 24;
+          const targetFps = playing ? (eco ? 36 : 48) : 12;
           const minStep = 1000 / targetFps;
           const dtMs = now - this._vizLastFrame;
 
           if (dtMs >= minStep - 1) {
             this._vizLastFrame = now;
-            const dt = Math.min(0.05, Math.max(0.001, dtMs / 1000));
+            const dt = Math.min(0.1, Math.max(0.001, dtMs / 1000));
             const clamp01 = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 
             // Sample real audio levels or gentle organic idle pulse
             const audio = CD.modules.get("audio");
-            const levels = audio?.getAudioLevels?.();
+            const levels = playing && audio?.getAudioLevels?.();
             let tgtBass = 0, tgtMid = 0, tgtHigh = 0;
             if (levels?.active) {
               tgtBass = clamp01(levels.bass);
@@ -345,11 +426,11 @@
               tgtBass = 0.06 + 0.03 * Math.sin(this._vizTime * 1.2);
             }
 
-            const atk = Math.min(1, dt * 10);
+            const atk = Math.min(1, dt * 18);
             const rel = Math.min(1, dt * 4);
             this._vizBass = clamp01(this._vizBass + (tgtBass - this._vizBass) * (tgtBass > this._vizBass ? atk : rel));
             this._vizMid = clamp01(this._vizMid + (tgtMid - this._vizMid) * rel);
-            this._vizHigh = clamp01(this._vizHigh + (tgtHigh - this._vizHigh) * rel);
+            this._vizHigh = clamp01(this._vizHigh + (tgtHigh - this._vizHigh) * (tgtHigh > this._vizHigh ? atk : rel));
 
             // Integrate phase per frame so audio mid spikes modulate speed smoothly instead of multiplying total u_time
             const speed = playing ? (0.42 + this._vizMid * 0.35) : 0.20;
@@ -365,14 +446,18 @@
             }
 
             const rect = canvas.getBoundingClientRect?.() || { width: 800, height: 420 };
-            const scaleDpr = eco ? 0.65 : 0.85;
-            const targetW = Math.max(320, Math.round((rect.width || 800) * scaleDpr));
-            const targetH = Math.max(200, Math.round((rect.height || 420) * scaleDpr));
+            const width = rect.width || 800, height = rect.height || 420;
+            const scale = eco ? Math.min(0.6, 768 / width, 320 / height)
+                              : Math.min(0.85, 1152 / width, 480 / height);
+            const targetW = Math.max(1, Math.round(width * scale));
+            const targetH = Math.max(1, Math.round(height * scale));
             if (canvas.width !== targetW || canvas.height !== targetH) {
               canvas.width = targetW;
               canvas.height = targetH;
             }
 
+            const requested = CD.getSetting("flow:visualizer", "cloud");
+            const mode = VIZ_MODES.includes(requested) ? requested : "cloud";
             const gl = this._initFlowGl(canvas);
             canvas = this._vizCanvas;
             if (gl && this._vizProg && this._vizUniforms) {
@@ -380,6 +465,7 @@
               gl.clear(gl.COLOR_BUFFER_BIT);
               gl.useProgram(this._vizProg);
               gl.uniform1f(this._vizUniforms.time, this._vizTime);
+              gl.uniform1f(this._vizUniforms.mode, VIZ_MODES.indexOf(mode));
               gl.uniform2f(this._vizUniforms.res, canvas.width, canvas.height);
               gl.uniform3fv(this._vizUniforms.c1, this._vizC1);
               gl.uniform3fv(this._vizUniforms.c2, this._vizC2);
@@ -389,7 +475,7 @@
               gl.uniform1f(this._vizUniforms.high, this._vizHigh);
               gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             } else {
-              this._drawFlow2d(canvas, this._vizTime, this._vizC1, this._vizC2, this._vizC3, this._vizBass);
+              this._drawFlow2d(canvas, this._vizTime, this._vizC1, this._vizC2, this._vizC3, this._vizBass, mode);
             }
           }
 
