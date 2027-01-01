@@ -2,6 +2,36 @@
 
 Lightweight modular client mod and Discord Rich Presence daemon for the official Deezer Desktop application on Windows.
 
+> I build DeezerPulse for my own use, so some features may still be a little rough around the edges.
+> I'm always happy to hear your ideas. Message me on Telegram at [@Morkimn](https://t.me/Morkimn).
+
+## Screenshots
+
+**Flow+ personal mixes**
+
+![Flow+ with four ways to start a personal mix](docs/screenshots/flow-plus.png)
+
+**Flow moods and track mixes**
+
+![Deezer Home with Flow moods and mixes based on individual tracks](docs/screenshots/flow-moods.png)
+
+<table>
+  <tr>
+    <th width="77%">Flow+ settings</th>
+    <th width="23%">Quick controls</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/flow-settings.png" alt="Flow+ discovery level, artist limits and continuous playback"></td>
+    <td><img src="docs/screenshots/quick-controls.png" alt="Crossfade, Flow+ modes and the 10-band equalizer in the player menu"></td>
+  </tr>
+</table>
+
+| Fullscreen player | Synced lyrics |
+| --- | --- |
+| ![Album art and playback progress on a matching background](docs/screenshots/fullscreen.png) | ![Lyrics with the current line highlighted beside the album art](docs/screenshots/lyrics.png) |
+
+## How it works
+
 DeezerPulse builds a JavaScript bundle from source and adds a loader to Deezer's `app.asar`. Settings and the optional listening log are stored locally. Keep the installation folder in place because Deezer loads the bundle from it at startup.
 
 See the [2.7.2 changelog](CHANGELOG.md#272) for the latest changes.
