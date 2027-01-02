@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.10.0
+
+### Added
+
+- Scoped module lifecycle (`mod/client/core/scope.js`) with LIFO disposable cleanup, per-module error boundaries (`recordModuleError`, `getModuleHealth`), and zero-leak lifecycle invariant tests across all 18 modules.
+- Isolated `DeezerAdapter` (`mod/client/core/adapter.js`, `CD.dz` / `CD.adapter`) with `health()` diagnostics and event-driven `<audio>` hooks (`play`, `pause`, `ended`, `volumechange`, `loadedmetadata`, `emptied`) for instant 0 ms UI state sync.
+- Build-time validated `.css` pipeline with shared design tokens (`mod/client/styles/tokens.css`, `core/styles.css`, `flow/styles.css`, `lyrics/styles.css`) and a 1 MiB bundle size budget check in `mod/build.mjs`.
+- Pure deterministic Flow+ scoring helpers (`mod/client/modules/reco/scorer.js`: `createRng`, `evaluateMixMetrics`) with an offline recommendation quality benchmark in `test/reco.test.mjs`.
+- Ambient runtime type definitions (`mod/client/types.d.ts`, `jsconfig.json`) and system architecture documentation (`ARCHITECTURE.md`).
+- Custom animated dropdowns (`CD.enhanceSelect`) replacing native OS `<select>` popups in Mod Settings and the Quick Audio/EQ popover.
+
+### Changed
+
+- Redesigned Flow / Flow+ Customize modal into two smoothly sliding tabs (**Filters** & **Parameters**) with auto-applying changes (500 ms debounce, silent stream refresh, no Launch button required), hidden scrollbars, and locked background scroll.
+- Unified Mod Settings panel and Quick Audio/EQ popover under the new design system (pill buttons, capsule sliders with live progress fill, unified `--cd-accent` theming, and 1-to-1 native Deezer switch styling in the audio popover).
+- Replaced unicode Flow hero Play/Pause glyphs with optically matched animated SVGs and moved the "Building personal stream…" status into a compact floating pill toast.
+
+### Fixed
+
+- Eliminated Flow Play/Pause input lag by subscribing to `player:playing` and applying optimistic icon state on click.
+- Hardened Deezer "Next track / Open" queue toast hiding (`hide-promos.js`) with CSS attribute enforcement, nested action-button traversal, and a 3 s post-`queueNext` sweep window.
+- Prevented dynamic cover accent from recoloring switches inside Deezer's native audio popover, fixed card row spacing for API key fields, and closed floating dropdowns cleanly on tab switch or window resize.
+
 ## 2.9.0
 
 ### Added
