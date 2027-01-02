@@ -210,6 +210,48 @@
       }).catch(() => {});
     },
 
+    _onPlayingChange(state) {
+      const cur = this._activeTrack;
+      if (!cur) return;
+      const now = Date.now();
+      if (state?.playing) {
+        cur.wasPlaying = true;
+        if (!cur.playStartedAt) cur.playStartedAt = now;
+      } else if (cur.playStartedAt) {
+        cur.playedMs = (cur.playedMs || 0) + Math.max(0, now - cur.playStartedAt);
+        cur.playStartedAt = 0;
+      }
+    },
+
+    _activePlayedMs(cur) {
+      if (!cur) return 0;
+      return (cur.playedMs || 0) + (cur.playStartedAt ? Math.max(0, Date.now() - cur.playStartedAt) : 0);
+    },
+
+    _onTrackChange(state) {
+      const st = state === undefined ? this._CD?.dz?.state?.() : state;
+      if (!st?.song?.id) return;
+      const s = st.song;
+      if (this._flowPlusActive && this._flowPlusIds?.size && !this._flowPlusIds.has(String(s.id))) {
+        this._flowPlusActive = false;
+      }
+      const active = this._activeTrack;
+      if (active && active.id === s.id) return;
+      this._flushActive("switch");
+      const now = Date.now();
+      this._activeTrack = {
+        ...s,
+        index: st.index,
+        source: this._detectSource(),
+        startedAt: now,
+        playStartedAt: st.playing ? now : 0,
+        playedMs: 0,
+        wasPlaying: Boolean(st.playing),
+        fromTrackEvent: true,
+        playedSec: 0
+      };
+    },
+
     _trackTick(state) {
       const st = state === undefined ? this._CD.dz.state() : state;
       if (st?.playing === false && st.count === 0 && !st.song?.id) {
@@ -228,16 +270,22 @@
         active.index !== st.index && st.position < 2;
       if (!active || active.id !== s.id || moved) {
         this._flushActive("switch");
+        const now = Date.now();
         this._activeTrack = {
           ...s,
           index: st.index,
           source: this._detectSource(),
-          startedAt: Date.now(),
+          startedAt: now,
+          playStartedAt: st.playing ? now : 0,
+          playedMs: 0,
+          wasPlaying: Boolean(st.playing),
           playedSec: 0
         };
       }
 
       if (st.playing) {
+        this._activeTrack.wasPlaying = true;
+        if (!this._activeTrack.playStartedAt) this._activeTrack.playStartedAt = Date.now();
         this._session?.recentTrackIds?.add?.(String(s.id));
         if (!this._activeTrack.checked && this._CD.getSetting("reco:autoSkipBlocked", true) !== false) {
           const blocked = this._getBlocked();
@@ -253,6 +301,10 @@
             return;
           }
           this._activeTrack.checked = true;
+        }
+        if (this._activeTrack.fromTrackEvent) {
+          if (this._activePlayedMs(this._activeTrack) < 900) return;
+          this._activeTrack.fromTrackEvent = false;
         }
         this._activeTrack.playedSec += 1;
         if (st.duration > 0) this._activeTrack.duration = st.duration;
@@ -282,7 +334,11 @@
 
       const dur = Math.max(1, Number(cur.duration) || 180);
       const ratio = cur.playedSec / dur;
-      const isFastManualSkip = reason === "switch" && !cur.autoSkipped && cur.playedSec >= 1 && cur.playedSec < 3;
+      const elapsedMs = this._activePlayedMs(cur);
+      const isFastManualSkip = reason === "switch" && !cur.autoSkipped && (
+        (cur.playedSec >= 1 && cur.playedSec < 3) ||
+        (cur.playedSec === 0 && cur.wasPlaying && elapsedMs >= 400)
+      );
       if (isFastManualSkip) {
         const skipsInRow = this._recordSessionFeedback?.("skip", cur) || 0;
         if (this._flowPlusActive && skipsInRow >= 2 && !this._busy) {

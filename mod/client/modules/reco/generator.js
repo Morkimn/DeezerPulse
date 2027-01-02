@@ -2,19 +2,68 @@
     _session: null,
     _artistRelated: null,
 
+    _loadArtistRelated() {
+      const raw = this._CD?.getSetting("reco:artistRelated", null);
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+      const map = new Map();
+      for (const [aid, list] of Object.entries(raw)) {
+        if (!aid || !Array.isArray(list) || !list.length) continue;
+        const set = new Set(list.map((x) => String(x || "")).filter((x) => x && x !== aid).slice(0, 12));
+        if (set.size) map.set(String(aid), set);
+        if (map.size >= 200) break;
+      }
+      if (map.size) this._artistRelated = map;
+    },
+
+    _saveArtistRelated() {
+      if (!this._CD || !this._artistRelated?.size) return;
+      const obj = {};
+      for (const [aid, set] of this._artistRelated) {
+        if (set?.size) obj[aid] = [...set].slice(0, 12);
+      }
+      this._CD.setSetting("reco:artistRelated", obj);
+    },
+
+    _getRelatedNeighbors(artistId) {
+      const aid = String(artistId || "");
+      const out = new Set();
+      const rel = this._artistRelated;
+      if (!aid || !rel?.size) return out;
+      const direct = rel.get(aid);
+      if (direct) for (const id of direct) out.add(id);
+      for (const [other, set] of rel) {
+        if (other !== aid && set?.has(aid)) out.add(other);
+      }
+      return out;
+    },
+
     _recordArtistRelated(artistId, relatedIds) {
       const aid = String(artistId || "");
       if (!aid || !Array.isArray(relatedIds) || !relatedIds.length) return;
       if (!this._artistRelated) this._artistRelated = new Map();
-      const set = this._artistRelated.get(aid) || new Set();
+      const prev = this._artistRelated.get(aid);
+      const prevArr = prev ? [...prev] : [];
+      const next = new Set();
       for (const rid of relatedIds) {
         const clean = String(rid || "");
-        if (clean && clean !== aid) set.add(clean);
+        if (clean && clean !== aid) next.add(clean);
+        if (next.size >= 12) break;
       }
-      if (set.size) this._artistRelated.set(aid, set);
+      for (const oldId of prevArr) {
+        if (next.size >= 12) break;
+        if (oldId && oldId !== aid) next.add(oldId);
+      }
+      if (!next.size) return;
+      const nextArr = [...next];
+      const changed = nextArr.length !== prevArr.length || nextArr.some((id, idx) => id !== prevArr[idx]);
+      this._artistRelated.set(aid, next);
       if (this._artistRelated.size > 200) {
         const first = this._artistRelated.keys().next().value;
         this._artistRelated.delete(first);
+      }
+      if (changed) {
+        this._saveArtistRelated();
+        this._recomputeSessionNeighbors?.();
       }
     },
 
@@ -57,15 +106,25 @@
       return hasAnyEdge && clusters.length > 1 ? clusters : null;
     },
 
+    _nextSkipStreakId() {
+      if (!this._sessionEpoch) {
+        this._sessionEpoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      }
+      return `${this._sessionEpoch}:${(this._skipStreakSeq = (this._skipStreakSeq || 0) + 1)}`;
+    },
+
     _resetSessionState() {
       this._session = {
         likedArtists: new Set(),
         completedArtists: new Set(),
         skippedArtists: new Map(),
         dislikedArtists: new Set(),
+        avoidedArtists: new Set(),
+        boostedNeighbors: new Set(),
         recentTrackIds: new Set(),
         vibeAnchor: null,
         consecutiveSkips: 0,
+        skipStreakId: this._nextSkipStreakId(),
         favoriteBoost: false,
         clusterOffset: 0
       };
@@ -76,6 +135,36 @@
       return this._session || this._resetSessionState();
     },
 
+    _recomputeSessionNeighbors() {
+      const s = this._session;
+      if (!s) return;
+      s.boostedNeighbors = new Set();
+      s.avoidedArtists = new Set();
+      for (const aid of s.likedArtists || []) {
+        for (const nid of this._getRelatedNeighbors(aid)) s.boostedNeighbors.add(nid);
+      }
+      for (const aid of s.completedArtists || []) {
+        for (const nid of this._getRelatedNeighbors(aid)) s.boostedNeighbors.add(nid);
+      }
+      const addNegative = (aid) => {
+        if (!aid) return;
+        s.boostedNeighbors.delete(aid);
+        if (!s.likedArtists?.has(aid) && !s.completedArtists?.has(aid)) s.avoidedArtists.add(aid);
+        for (const nid of this._getRelatedNeighbors(aid)) {
+          if (!s.likedArtists?.has(nid) && !s.completedArtists?.has(nid)) {
+            s.avoidedArtists.add(nid);
+            s.boostedNeighbors.delete(nid);
+          }
+        }
+      };
+      for (const [aid, count] of s.skippedArtists || []) {
+        if (count > 0) addNegative(aid);
+      }
+      for (const aid of s.dislikedArtists || []) {
+        addNegative(aid);
+      }
+    },
+
     _recordSessionFeedback(kind, song) {
       const s = this._ensureSession();
       const aid = String(song?.artistId || "");
@@ -84,17 +173,21 @@
 
       if (kind === "like") {
         s.consecutiveSkips = 0;
+        s.skipStreakId = this._nextSkipStreakId();
         if (aid) {
           s.likedArtists.add(aid);
           s.skippedArtists.delete(aid);
+          this._recomputeSessionNeighbors();
           s.vibeAnchor = { id: aid, name: String(song?.artist || ""), score: 6 };
         }
         return 0;
       }
       if (kind === "complete") {
         s.consecutiveSkips = 0;
+        s.skipStreakId = this._nextSkipStreakId();
         if (aid) {
           s.completedArtists.add(aid);
+          this._recomputeSessionNeighbors();
           if (!s.vibeAnchor) s.vibeAnchor = { id: aid, name: String(song?.artist || ""), score: 4 };
         }
         return 0;
@@ -103,6 +196,7 @@
         s.consecutiveSkips = (s.consecutiveSkips || 0) + 1;
         if (aid) {
           s.skippedArtists.set(aid, (s.skippedArtists.get(aid) || 0) + 1);
+          this._recomputeSessionNeighbors();
           if (s.vibeAnchor?.id === aid) s.vibeAnchor = null;
         }
         return s.consecutiveSkips;
@@ -113,6 +207,7 @@
           s.dislikedArtists.add(aid);
           s.likedArtists.delete(aid);
           s.completedArtists.delete(aid);
+          this._recomputeSessionNeighbors();
           if (s.vibeAnchor?.id === aid) s.vibeAnchor = null;
         }
         return s.consecutiveSkips;
@@ -127,6 +222,7 @@
       if (action === "more_favorites") {
         s.favoriteBoost = true;
         s.consecutiveSkips = 0;
+        s.skipStreakId = this._nextSkipStreakId();
         if (!silent) CD?.toast("Flow+: подбираем больше любимых треков");
         if (regenerate && this._flowPlusActive) {
           const nextKind = this._lastKind === "discovery" ? "foryou" : (this._lastKind || "foryou");
@@ -138,10 +234,13 @@
       if (action === "change_style") {
         s.favoriteBoost = false;
         s.consecutiveSkips = 0;
+        s.skipStreakId = this._nextSkipStreakId();
         s.clusterOffset = (s.clusterOffset || 0) + 1;
         s.vibeAnchor = null;
         s.likedArtists.clear();
         s.completedArtists.clear();
+        s.pivotAvoidCluster = s.lastClusterIds?.size ? new Set(s.lastClusterIds) : null;
+        this._recomputeSessionNeighbors();
         if (!silent) CD?.toast("Flow+: меняем стиль волны");
         if (regenerate && this._flowPlusActive) {
           return this.generateMix(this._lastKind || "foryou", { silent: true });
@@ -151,8 +250,10 @@
 
       if (action === "auto_pivot") {
         s.consecutiveSkips = 0;
+        s.skipStreakId = this._nextSkipStreakId();
         s.clusterOffset = (s.clusterOffset || 0) + 1;
         s.vibeAnchor = null;
+        s.pivotAvoidCluster = s.lastClusterIds?.size ? new Set(s.lastClusterIds) : null;
         if (regenerate && this._flowPlusActive && !this._busy) {
           return this.generateMix(this._lastKind || "foryou", { append: true, insertNext: true, silent: true });
         }
@@ -190,11 +291,43 @@
 
       if (!pool.length) return [];
 
-      // Prefer real style clusters built from related-artist graph when available
+      // Prefer real style clusters built from related-artist graph, ranked by a session bandit
       const clusters = this._groupSeedClusters(pool);
       if (clusters) {
-        const idx = (session?.clusterOffset || 0) % clusters.length;
-        return clusters[idx].slice(0, count);
+        const baseIdx = (session?.clusterOffset || 0) % clusters.length;
+        const avoidCluster = session?.pivotAvoidCluster?.size ? session.pivotAvoidCluster : null;
+        if (session) session.pivotAvoidCluster = null;
+        const overlapsAvoid = (cluster) => Boolean(avoidCluster && cluster.some((a) => avoidCluster.has(a.id)));
+        const hasAlternative = Boolean(avoidCluster && clusters.some((c) => !overlapsAvoid(c)));
+        const scoreCluster = (cluster) => {
+          if (!session) return 0.5;
+          let wins = 0;
+          let losses = 0;
+          for (const a of cluster) {
+            if (session.likedArtists?.has(a.id)) wins += 2.5;
+            if (session.completedArtists?.has(a.id)) wins += 1.2;
+            if (session.boostedNeighbors?.has(a.id)) wins += 0.6;
+            const skips = session.skippedArtists?.get(a.id) || 0;
+            if (skips > 0) losses += skips * 2.0;
+            if (session.dislikedArtists?.has(a.id)) losses += 4.0;
+            if (session.avoidedArtists?.has(a.id)) losses += 0.8;
+          }
+          return (wins + 1) / (wins + losses + 2);
+        };
+        let bestIdx = -1;
+        let bestScore = -1;
+        for (let step = 0; step < clusters.length; step++) {
+          const i = (baseIdx + step) % clusters.length;
+          if (hasAlternative && overlapsAvoid(clusters[i])) continue;
+          const sc = scoreCluster(clusters[i]);
+          if (sc > bestScore + 1e-6) {
+            bestScore = sc;
+            bestIdx = i;
+          }
+        }
+        const chosen = clusters[bestIdx >= 0 ? bestIdx : baseIdx];
+        if (session) session.lastClusterIds = new Set(chosen.map((a) => a.id));
+        return chosen.slice(0, count);
       }
 
       // Fallback when no related-artist graph is cached yet: rotate window across the pool
@@ -343,17 +476,26 @@
             return;
           }
 
-          // Anchor the wave with familiar loved / high-score tracks (My Wave blend)
+          // Anchor the wave with familiar loved / positive-score tracks (My Wave blend)
           if (kind !== "discovery" && activeFilters.character !== "unfamiliar") {
             const now = Date.now();
-            const minAgeMs = 12 * 60 * 60 * 1000;
+            const minAgeMs = 6 * 60 * 60 * 1000;
+            const activeClusterIds = new Set();
+            for (const s of seeds) {
+              activeClusterIds.add(String(s.id));
+              for (const nid of this._getRelatedNeighbors(s.id)) activeClusterIds.add(nid);
+            }
+            const hasGraph = Boolean(this._artistRelated?.size);
             const lovedCands = [...profile.tracks.values()]
-              .filter((t) => (t.likes > 0 || t.score >= 2.2) && t.dislikes === 0 && (t.plays === 0 || now - t.lastAt > minAgeMs))
+              .filter((t) => (t.likes > 0 || t.score > 0) && t.dislikes === 0 && (t.plays === 0 || now - t.lastAt > minAgeMs))
               .sort((a, b) => b.score - a.score)
               .filter(t => kind !== "seed" || String(t.artistId) === String(anchor?.id))
               .filter(t => !append || !this._flowPlusIds.has(t.id))
+              .filter(t => !insertNext || !session.avoidedArtists?.has(String(t.artistId)) || activeClusterIds.has(String(t.artistId)))
               .slice(0, 60);
             for (const t of lovedCands) {
+              const strong = t.likes > 0 || t.score >= 2.2;
+              const inCluster = hasGraph && activeClusterIds.has(String(t.artistId));
               candidates.push({
                 id: t.id,
                 title: t.title,
@@ -362,8 +504,8 @@
                 album: t.album,
                 cover: t.cover,
                 duration: t.duration,
-                reason: t.likes > 0 ? "Из любимых треков" : "Часто слушаешь",
-                baseScore: session.favoriteBoost ? 1.55 : 1.05
+                reason: t.likes > 0 ? "Из любимых треков" : (strong ? "Часто слушаешь" : "Из твоей истории"),
+                baseScore: (strong ? (session.favoriteBoost ? 1.55 : 1.05) : (session.favoriteBoost ? 1.1 : 0.9)) + (inCluster ? 0.35 : 0)
               });
             }
           }

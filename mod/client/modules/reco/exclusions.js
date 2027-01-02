@@ -735,10 +735,16 @@
       const CD = this._CD;
       const list = new Set((CD.getSetting("reco:blockedTracks", []) || []).map(String));
       const isNew = !list.has(tid);
-      if (isNew) CD.setSetting("reco:lastBlock", {
-        id: tid, title: song.title || "", artistId: String(song.artistId || ""),
-        alreadyDisliked: Boolean(this._session?.dislikedArtists?.has(String(song.artistId)))
-      });
+      if (isNew) {
+        const aid = String(song.artistId || "");
+        CD.setSetting("reco:lastBlock", {
+          id: tid, title: song.title || "", artistId: aid,
+          alreadyDisliked: Boolean(this._session?.dislikedArtists?.has(aid)),
+          wasLiked: Boolean(this._session?.likedArtists?.has(aid)),
+          wasCompleted: Boolean(this._session?.completedArtists?.has(aid)),
+          skipStreakId: this._session?.skipStreakId || 0
+        });
+      }
       list.add(tid);
       CD.setSetting("reco:blockedTracks", [...list]);
       if (song.title) {

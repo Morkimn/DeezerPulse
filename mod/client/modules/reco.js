@@ -192,13 +192,15 @@
           score += (f.character === "favorite" || session?.favoriteBoost) ? 1.1 : 0.55;
         }
 
-        // Live session momentum (My Wave style real-time adaptation)
+        // Live session momentum (My Wave style real-time adaptation + 1-hop graph propagation)
         if (session && aid) {
           if (session.dislikedArtists?.has(aid)) score -= 3.0;
           const sessSkips = session.skippedArtists?.get(aid) || 0;
           if (sessSkips > 0) score -= Math.min(3.2, sessSkips * 1.15);
+          else if (session.avoidedArtists?.has(aid)) score -= 1.15;
           if (session.likedArtists?.has(aid)) score += 0.85;
           else if (session.completedArtists?.has(aid)) score += 0.4;
+          else if (session.boostedNeighbors?.has(aid)) score += 0.45;
         }
 
         // Character filter scoring
@@ -270,10 +272,13 @@
           // Prefer older tracks in rediscover. Keep score order within each group.
           const history = profile?.tracks?.get(cand.id);
           const matchesTarget = wantNew ? !history : history?.score > 0;
-          let priority = cand.oldEnough === false ? 8 : 0;
-          if (aid && aid === lastArtist) priority += 4;
-          else if (aid && aid === prevArtist) priority += 2;
-          if (balanceDiscovery && !matchesTarget) priority++;
+          const familiarArtist = !wantNew && Boolean(
+            (aid && profile?.artists?.get(aid)?.score > 0) || (aid && favoriteArtists?.has(aid))
+          );
+          let priority = cand.oldEnough === false ? 16 : 0;
+          if (aid && aid === lastArtist) priority += 8;
+          else if (aid && aid === prevArtist) priority += 4;
+          if (balanceDiscovery && !matchesTarget) priority += familiarArtist ? 1 : 2;
           if (priority > bestPriority) continue;
           const related = relatedArtists?.get(lastArtist)?.has(aid) || relatedArtists?.get(aid)?.has(lastArtist);
           const score = cand.score + (related ? 0.3 : 0);
@@ -464,6 +469,7 @@
     setup(CD) {
       this._CD = CD;
       this._flowPlusIds = new Set();
+      this._loadArtistRelated?.();
       this._resetSessionState?.();
       CD.registerTab("mixes", {
         title: "Flow+",
@@ -473,6 +479,8 @@
       });
 
       this._run = Symbol();
+      this._trackOff = CD.on("player:track", st => this._onTrackChange?.(st));
+      this._playingOff = CD.on("player:playing", st => this._onPlayingChange?.(st));
       this._pollTimer = CD.every(1000, st => this._trackTick(st));
       this._onHide = () => this._flushActive("stop");
       window.addEventListener("pagehide", this._onHide);
@@ -507,6 +515,10 @@
       this._pendingAutoExport = null;
       this._playingMix = null;
       this._pollTimer?.();
+      this._trackOff?.();
+      this._trackOff = null;
+      this._playingOff?.();
+      this._playingOff = null;
       if (this._cloudSyncTimer) clearTimeout(this._cloudSyncTimer);
       this._cloudSyncTimer = null;
       if (this._onHide) window.removeEventListener("pagehide", this._onHide);
@@ -577,7 +589,13 @@
       this._session?.recentTrackIds?.delete?.(id);
       if (isLast && last.artistId && !last.alreadyDisliked && !this._getBlocked().artists.has(last.artistId)) {
         this._session?.dislikedArtists?.delete(last.artistId);
+        if (last.wasLiked) this._session?.likedArtists?.add(last.artistId);
+        if (last.wasCompleted) this._session?.completedArtists?.add(last.artistId);
       }
+      if (isLast && this._session && last.skipStreakId && this._session.skipStreakId === last.skipStreakId && this._session.consecutiveSkips > 0) {
+        this._session.consecutiveSkips = Math.max(0, this._session.consecutiveSkips - 1);
+      }
+      this._recomputeSessionNeighbors?.();
       this._recentDislikeKeys?.delete?.(`track:${id}`);
       if (isLast) CD.setSetting("reco:lastBlock", null);
       CD.renderPanel();
@@ -609,6 +627,7 @@
       this._CD.setSetting("reco:unblockedArtists", [...restored]);
       this._session?.dislikedArtists?.delete?.(id);
       this._session?.skippedArtists?.delete?.(id);
+      this._recomputeSessionNeighbors?.();
       this._recentDislikeKeys?.delete?.(`artist:${id}`);
       this._CD.renderPanel();
       if (!fromNative) return this._syncUnblock("artist", id);

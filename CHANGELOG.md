@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.9.0
+
+### Added
+
+- Persistent related-artist graph (`reco:artistRelated`, up to 200 artists) saved locally so Flow+ style clusters work immediately after restarting Deezer.
+- Session cluster bandit in Flow+: likes and completions reinforce the current musical direction, skips and dislikes cool it down and spread to related artists, and `auto_pivot` / `change_style` switch away from the previous cluster when another cluster is available.
+- Toggle in Hide Promos (`hide-promos:hideQueueToast`, enabled by default) to hide Deezer's native "Next track / Added to queue" popup banners triggered during Flow+ refills and pivots.
+
+### Changed
+
+- Included ordinary positively-scored listens (`score > 0`, 6-hour cooldown) in Flow+'s familiar pool and prioritized familiar artists ahead of unknown artists when filling familiar slots.
+- Tracked active playback time separately from pauses so fast manual skips (`>= 400 ms` of actual playback, even under 1 second) are caught reliably without false triggers after pauses or timer jitter.
+
+### Fixed
+
+- Restored liked/completed artist bonuses, neighbor weights, and the skip-streak counter accurately on dislike undo, scoped by a per-launch `skipStreakId` so old dislikes never affect a new session or streak.
+- Updated filled related-artist lists with fresh API results first and recalculated session neighbor weights right after graph updates.
+
 ## 2.8.1
 
 ### Added
