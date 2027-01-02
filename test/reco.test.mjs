@@ -1360,6 +1360,37 @@ test("Flow+ fallback appends to both the player and the exported queue", async (
   assert.deepEqual(Array.from(reco._lastMix.tracks, t => t.id), queue);
 });
 
+test("Flow+ offline benchmark: seeded ranking is reproducible, diverse and avoids skipped tracks", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const now = Date.now();
+  const history = [];
+  for (let a = 1; a <= 10; a++) {
+    history.push({ trackId: `${a}01`, artistId: String(a), artist: `Art ${a}`, outcome: "like", at: now - 86400000 });
+    history.push({ trackId: `${a}02`, artistId: String(a), artist: `Art ${a}`, outcome: "skip", at: now - 3600000 });
+    history.push({ trackId: `${a}02`, artistId: String(a), artist: `Art ${a}`, outcome: "skip", at: now - 1800000 });
+  }
+  const profile = engine.buildProfile(history, now);
+  const candidates = [];
+  for (let a = 1; a <= 15; a++) {
+    for (let k = 1; k <= 5; k++) {
+      candidates.push({ id: `${a}0${k}`, artistId: String(a), artist: `Art ${a}`, title: `Track ${a}-${k}`, baseScore: 1 });
+    }
+  }
+
+  const run1 = engine.rankCandidates(candidates, { profile, limit: 20, maxPerArtist: 2, discoveryPct: 40, rnd: engine.createRng(42) });
+  const run2 = engine.rankCandidates(candidates, { profile, limit: 20, maxPerArtist: 2, discoveryPct: 40, rnd: engine.createRng(42) });
+  assert.deepEqual(run1.map(t => t.id), run2.map(t => t.id));
+
+  const m = engine.evaluateMixMetrics(run1, profile);
+  assert.equal(m.count, 20);
+  assert.equal(m.uniqueTracks, 20);
+  assert.ok(m.maxArtistCount <= 2, `expected <= 2 tracks per artist, got ${m.maxArtistCount}`);
+  assert.ok(m.artistDiversity >= 0.5, `expected artistDiversity >= 0.5, got ${m.artistDiversity}`);
+  assert.ok(m.discoveryRatio >= 0.25, `expected discoveryRatio >= 0.25, got ${m.discoveryRatio}`);
+  assert.equal(m.skippedOverlap, 0, "heavily skipped tracks should not surface in top 20");
+});
+
 test("pausing Flow+ stops follow-up artist and playlist requests", async () => {
   const { cd, reco } = mixRuntime();
   const gate = Promise.withResolvers(), started = Promise.withResolvers();

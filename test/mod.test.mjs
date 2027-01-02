@@ -113,6 +113,7 @@ test("Bundle builder produces syntactically valid JS and registers all modules",
     assert.ok(window.__CD_STYLES__?.tokens?.includes("--cd-accent"));
     assert.ok(window.__CD_STYLES__?.core?.includes("#cd-panel"));
     assert.ok(window.__CD_STYLES__?.flow?.includes(".cd-flow-modal"));
+    assert.ok(window.__CD_STYLES__?.lyrics?.includes("#cd-player-lyrics-btn"));
     for (const [id, methods] of Object.entries(expected)) {
       const owner = id === "core" ? cd : modules.get(id);
       for (const method of methods) assert.equal(typeof owner?.[method], "function", id + "." + method);

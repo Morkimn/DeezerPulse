@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "mod/**/*.mjs",
+    "mod/client/**/*.js",
+    "mod/client/types.d.ts",
+    "discord-rpc/**/*.mjs",
+    "test/**/*.mjs"
+  ],
+  "exclude": [
+    "mod/dist/**"
+  ]
+}

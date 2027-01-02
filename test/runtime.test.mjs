@@ -311,6 +311,7 @@ test("all built-in modules start and stop twice without leftover subscriptions",
   const errors = [];
   cd.log = (...args) => errors.push(args.map(String).join(" "));
   const listeners = new Set();
+  const activeStyles = new Set();
   const events = { addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) };
   function element() {
     return { addEventListener() {}, remove() {}, appendChild() {}, querySelector: element, querySelectorAll: () => [],
@@ -319,7 +320,8 @@ test("all built-in modules start and stop twice without leftover subscriptions",
   Object.assign(ctx.document, events, { createElement: element, body: element(), documentElement: element(), querySelector: () => null });
   Object.assign(ctx.window, events);
   Object.assign(ctx, { requestAnimationFrame: () => 1, cancelAnimationFrame() {}, location: { pathname: "/" } });
-  cd.addStyle = () => {};
+  cd.addStyle = (id) => { activeStyles.add(id); };
+  cd.removeStyle = (id) => { activeStyles.delete(id); };
   cd.setSetting("system:checkUpdatesOnBoot", false);
   assert.equal(cd.modules.size, names.length);
   for (let cycle = 0; cycle < 2; cycle++) {
@@ -332,6 +334,7 @@ test("all built-in modules start and stop twice without leftover subscriptions",
     assert.deepEqual(errors, []);
     assert.equal(cd.tabs.size, 0);
     assert.equal(listeners.size, 0);
+    assert.deepEqual([...activeStyles], []);
     assert.ok([...cd.listeners.values()].every(set => !set.size));
     const health = cd.getModuleHealth();
     assert.ok(Object.values(health).every(h => !h.active && h.scopeSize === 0 && h.errors === 0));

@@ -167,6 +167,11 @@ export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false 
   parts.push(`\n  if (window.CleanDeezer && typeof window.CleanDeezer.boot === "function") {\n    window.CleanDeezer.boot();\n  }\n})();\n`);
 
   const bundle = parts.join("");
+  const bytes = Buffer.byteLength(bundle, "utf8");
+  const MAX_BUNDLE_BYTES = 1024 * 1024; // 1 MiB safety budget
+  if (bytes > MAX_BUNDLE_BYTES) {
+    throw new Error(`Bundle size budget exceeded: ${(bytes / 1024).toFixed(1)} KB > ${MAX_BUNDLE_BYTES / 1024} KB`);
+  }
   if (validateOnly) new Script(bundle);
   const changed = !validateOnly && await publish(outPath, bundle);
   await mkdir(PLUGINS_DIR, { recursive: true });
@@ -174,7 +179,7 @@ export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false 
   return {
     outPath,
     changed,
-    bytes: Buffer.byteLength(bundle, "utf8"),
+    bytes,
     modules: MODULE_ORDER.length + folderPlugins.length,
     plugins: folderPlugins.length
   };
