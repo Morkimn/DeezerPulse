@@ -541,6 +541,57 @@
       el.appendChild(logCard);
     },
 
+    _buildDiagnosticReport() {
+      const CD = this._CD;
+      const reco = CD.modules.get("reco");
+      const flow = CD.modules.get("flow");
+      const audio = CD.modules.get("audio");
+      const st = CD.dz.state?.() || null;
+      const bridgeOk = Boolean(window.__CD_BRIDGE__?.url && window.__CD_BRIDGE__?.token);
+      const ua = String(navigator?.userAgent || "").match(/(?:Electron|Chrome)\/[\d.]+/g)?.join(" ") || "unknown";
+      const theme = document.body?.classList?.contains("cd-light-theme") ? "light" : "dark";
+      const route = String(location?.pathname || "/").replace(/\/\d+/g, "/:id");
+
+      let sidebarOk = false;
+      let hostOk = false;
+      let apolloOk = false;
+      try { sidebarOk = Boolean(flow?._findSidebarList?.()?.list); } catch {}
+      try { hostOk = Boolean(flow?._findContentHost?.()); } catch {}
+      try { apolloOk = Boolean(reco?._recommendationClient?.()); } catch {}
+
+      const mods = [...CD.modules.values()].map((m) => `${m.id}:${m.active ? "on" : "off"}`).join(", ");
+      const sync = reco?._syncDiag || null;
+      const syncLine = sync
+        ? `lastSync=${sync.lastSyncAt ? new Date(sync.lastSyncAt).toISOString() : "never"}, history+${sync.historyAdded || 0}, excl+${sync.exclusionsAdded || 0}, pushOk=${sync.lastPushOk}, syncError=${sync.syncError || "-"}, lastError=${sync.lastError || "-"}`
+        : "none";
+
+      const sanitize = (text) => String(text || "")
+        .replace(/(api_token|token|authorization|cookie|arl)=[^&\s"']+/gi, "$1=***")
+        .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer ***");
+
+      const recentLogs = (CD._logs || []).slice(0, 25).map((entry) => {
+        const ts = new Date(entry.at).toISOString().slice(11, 19);
+        return `[${ts}] [${entry.level}] ${sanitize(entry.text)}`;
+      });
+
+      return [
+        "=== DeezerPulse Diagnostic Report ===",
+        `Version: ${CD.version}${CD.revision ? ` (${CD.revision})` : ""}`,
+        `Time: ${new Date().toISOString()}`,
+        `Runtime: ${ua} | Theme: ${theme} | Route: ${route}`,
+        `Bridge: ${bridgeOk ? "ok" : "unavailable"} | rpcPort: ${window.__CD_BRIDGE__?.rpcPort || 45721}`,
+        `Player: ${window.dzPlayer ? "ok" : "missing"} | playing=${Boolean(st?.playing)} | count=${st?.count ?? 0} | hasSong=${Boolean(st?.song?.id)}`,
+        `Integrations: sidebar=${sidebarOk ? "ok" : "missing"}, contentHost=${hostOk ? "ok" : "missing"}, apollo=${apolloOk ? "ok" : "missing"}, webgl=${flow?._vizGl ? "ok" : "fallback"}`,
+        `Audio: eq=${CD.getSetting("audio:eqEnabled", false) ? "on" : "off"}, ctx=${audio?._eqCtx?.state || "idle"}, crossfade=${CD.getSetting("audio:crossfadeSec", 0)}s, eco=${CD.getSetting("system:eco", true) !== false ? "on" : "off"}`,
+        `Flow+: mode=${flow?.getMode?.() || "?"}, active=${Boolean(reco?._flowPlusActive)}, kind=${reco?._lastKind || "-"}, mixTracks=${reco?._lastMix?.tracks?.length || 0}, viz=${CD.getSetting("flow:visualizer", "cloud")}`,
+        `Sync: ${syncLine}`,
+        `Modules: ${mods}`,
+        "",
+        "=== Recent Logs (last 25) ===",
+        ...(recentLogs.length ? recentLogs : ["(empty)"])
+      ].join("\n");
+    },
+
     async _render(el) {
       const CD = this._CD;
       el.innerHTML = `<div class="cd-card"><div class="cd-muted">Загрузка системных параметров...</div></div>`;
@@ -579,6 +630,13 @@
           </div>
           <div class="cd-row cd-schema-row">
             <div class="cd-field-copy">
+              <div class="cd-field-label">Отчёт диагностики</div>
+              <div class="cd-muted">Копирует сводку состояния модулей, плеера, синхронизации и последних ошибок (без токенов и паролей)</div>
+            </div>
+            <button type="button" class="cd-btn secondary" id="cd-sys-copy-report">Скопировать отчёт</button>
+          </div>
+          <div class="cd-row cd-schema-row">
+            <div class="cd-field-copy">
               <div class="cd-field-label">Режим разработчика (DevTools)</div>
               <div class="cd-muted">Открывает отдельное окно Chromium DevTools для отладки и CSS-правок</div>
             </div>
@@ -600,6 +658,15 @@
         CD.setSetting("system:verboseDiag", e.target.checked);
         CD.toast(e.target.checked ? "Диагностика включена — вкладка «Логи» доступна в разделе «Система»" : "Диагностика выключена — вкладка «Логи» скрыта");
         CD.renderPanel();
+      });
+      sysCard.querySelector("#cd-sys-copy-report").addEventListener("click", async () => {
+        const report = this._buildDiagnosticReport();
+        try {
+          await navigator.clipboard.writeText(report);
+          CD.toast("Отчёт диагностики скопирован в буфер обмена");
+        } catch {
+          CD.toast("Не удалось скопировать отчёт диагностики");
+        }
       });
       sysCard.querySelector("#cd-sys-devtools").addEventListener("click", async () => {
         const res = await CD.bridge("/devtools", { method: "POST", body: {} });

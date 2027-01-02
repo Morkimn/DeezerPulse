@@ -34,7 +34,7 @@ A client mod and Discord RPC add-on for Deezer Desktop on Windows.
 
 DeezerPulse builds a JS bundle from source and adds a small loader to Deezer's `app.asar`. Your settings and optional listening history stay local on your PC.
 
-Check the [2.8.0 changelog](CHANGELOG.md#280) to see what's new.
+Check the [2.8.1 changelog](CHANGELOG.md#281) to see what's new.
 
 ## Features
 

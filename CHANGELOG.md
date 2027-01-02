@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.8.1
+
+### Added
+
+- Copyable diagnostic report button in the System tab summarizing mod version, active modules, player/sidebar/Apollo/WebGL/sync status, and the last 25 log lines with tokens and cookies stripped.
+
+### Fixed
+
+- Split `RecoStore.prune()` into separate quotas for likes (up to 30% of the cap) and plays/skips so a large likes library can never evict recent plays or skips used by Flow+.
+
 ## 2.8.0
 
 ### Added

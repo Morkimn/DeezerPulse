@@ -364,12 +364,16 @@
             const rows = req.result || [];
             const excess = rows.length - limit;
             if (excess <= 0) return;
-            // Drop oldest non-like rows first so cloud_loved rows (which may have at === 0) are preserved.
+            // Keep separate quotas so heavy like libraries never starve fresh plays/skips,
+            // while zero-timestamp cloud_loved likes aren't evicted by ordinary plays.
             const nonLikes = rows.filter((r) => r?.outcome !== "like").sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
             const likes = rows.filter((r) => r?.outcome === "like").sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
-            const drop = nonLikes.length >= excess
-              ? nonLikes.slice(0, excess)
-              : nonLikes.concat(likes.slice(0, excess - nonLikes.length));
+            const maxLikes = Math.floor(limit * 0.3);
+            const likeExcess = Math.max(0, likes.length - maxLikes);
+            const keptLikes = likes.length - likeExcess;
+            const maxNonLikes = Math.max(0, limit - keptLikes);
+            const nonLikeExcess = Math.max(0, nonLikes.length - maxNonLikes);
+            const drop = likes.slice(0, likeExcess).concat(nonLikes.slice(0, nonLikeExcess));
             for (const row of drop) {
               if (row?.uid !== undefined) {
                 store.delete(row.uid);

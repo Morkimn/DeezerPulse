@@ -1,6 +1,6 @@
 {
   "name": "deezer-pulse",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "description": "Модульный безопасный мод для Deezer Desktop с графическим эквалайзером, текстами LRCLIB, рекомендациями, оформлением и Discord Rich Presence",
   "private": false,
   "type": "module",
