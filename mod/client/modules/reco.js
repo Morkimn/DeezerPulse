@@ -1,6 +1,88 @@
   /* ---------- Pure Recommendation Engine (profile, scoring, diversification) ---------- */
   const RecoEngine = {
     HALF_LIFE_MS: 21 * 24 * 60 * 60 * 1000,
+    HALF_SHORT_MS: 30 * 24 * 60 * 60 * 1000,
+    HALF_LONG_MS: 365 * 24 * 60 * 60 * 1000,
+    FATIGUE_WINDOW_MS: 14 * 24 * 60 * 60 * 1000,
+    ONLINE_FEATURES: ["artist", "novelty", "context", "fatigue", "played", "favorite", "pop", "conv"],
+
+    timeBucket(ts = Date.now()) {
+      const d = new Date(Number(ts) || Date.now());
+      const h = d.getHours();
+      const day = d.getDay();
+      const slot = h >= 5 && h < 11 ? "morning" : h >= 11 && h < 18 ? "day" : h >= 18 && h < 23 ? "evening" : "night";
+      return `${slot}-${day === 0 || day === 6 ? "we" : "wd"}`;
+    },
+
+    contextFit(profile, artistId, bucket) {
+      const a = artistId ? profile?.artists?.get(String(artistId)) : null;
+      const total = profile?.ctxTotal?.[bucket] || 0;
+      if (!a || (a.pos || 0) <= 0 || total < 6 || (profile?.posTotal || 0) <= 0) return 0;
+      const inCtx = (a.ctx?.[bucket] || 0) / total;
+      const overall = a.pos / profile.posTotal;
+      return Math.max(-1, Math.min(1, (inCtx - overall) / Math.max(overall, 0.01)));
+    },
+
+    createOnlineModel() {
+      return {
+        w: Object.fromEntries(this.ONLINE_FEATURES.map((k) => [k, 0])),
+        bias: 0,
+        n: 0,
+        minEvents: 20
+      };
+    },
+
+    extractFeatures(c, { profile, favoriteArtists = null, bucket = null, convergence = 0 } = {}) {
+      const id = String(c?.id || "");
+      const aid = String(c?.artistId || "");
+      const tHist = profile?.tracks?.get(id);
+      const aHist = aid ? profile?.artists?.get(aid) : null;
+      const rank = Number(c?.rank) || 0;
+      return {
+        artist: aHist ? Math.tanh(aHist.score / 4) : 0,
+        novelty: !aHist ? 1 : !tHist ? 0.5 : 0,
+        context: bucket ? this.contextFit(profile, aid, bucket) : 0,
+        fatigue: aHist ? 1 - Math.exp(-(aHist.recentPlays || 0) / 10) : 0,
+        played: tHist ? (tHist.plays || 0) / ((tHist.plays || 0) + 2) : 0,
+        favorite: aid && favoriteArtists?.has(aid) ? 1 : 0,
+        pop: rank > 0 ? Math.min(1, Math.log10(Math.max(10, rank)) / 6) : 0.3,
+        conv: Math.min(1, Math.max(0, Number(convergence) || 0))
+      };
+    },
+
+    onlineScore(features, model) {
+      if (!model || (model.n || 0) < (model.minEvents ?? 20) || !model.w) return 0;
+      let s = Number(model.bias) || 0;
+      for (const k of this.ONLINE_FEATURES) {
+        s += (Number(model.w[k]) || 0) * (Number(features?.[k]) || 0);
+      }
+      return Math.max(-1.5, Math.min(1.5, s));
+    },
+
+    learnOnline(model, features, y, { rate = 0.05, l2 = 0.01 } = {}) {
+      const m = model && typeof model === "object"
+        ? {
+          w: { ...Object.fromEntries(this.ONLINE_FEATURES.map((k) => [k, 0])), ...(model.w || {}) },
+          bias: Number(model.bias) || 0,
+          n: Number(model.n) || 0,
+          minEvents: Number(model.minEvents) || 20
+        }
+        : this.createOnlineModel();
+      let z = m.bias;
+      for (const k of this.ONLINE_FEATURES) {
+        z += (Number(m.w[k]) || 0) * (Number(features?.[k]) || 0);
+      }
+      const p = 1 / (1 + Math.exp(-Math.max(-12, Math.min(12, z))));
+      const g = (y ? 1 : 0) - p;
+      for (const k of this.ONLINE_FEATURES) {
+        const cur = Number(m.w[k]) || 0;
+        const next = cur + rate * (g * (Number(features?.[k]) || 0) - l2 * cur);
+        m.w[k] = Math.max(-1.5, Math.min(1.5, next));
+      }
+      m.bias = Math.max(-1.0, Math.min(1.0, m.bias + rate * (g - l2 * m.bias)));
+      m.n += 1;
+      return m;
+    },
 
     ACTIVITY_QUERIES: {
       wakeup: ["morning coffee acoustic", "wake up feel good"],
@@ -50,12 +132,16 @@
     buildProfile(records, now = Date.now()) {
       const artists = new Map();
       const tracks = new Map();
+      const ctxTotal = {};
+      let posTotal = 0;
 
       for (const r of records || []) {
         if (!r || !r.trackId) continue;
-        const age = Math.max(0, now - (Number(r.at) || now));
+        const at = Number(r.at) || now;
+        const age = Math.max(0, now - at);
         const decay = Math.pow(0.5, age / this.HALF_LIFE_MS);
-        const w = this.outcomeWeight(r.outcome, r.source) * decay;
+        const baseW = this.outcomeWeight(r.outcome, r.source);
+        const w = baseW * decay;
 
         const tid = String(r.trackId);
         const t = tracks.get(tid) || {
@@ -95,23 +181,45 @@
             id: aid,
             name: r.artist || "",
             score: 0,
+            short: 0,
+            long: 0,
+            pos: 0,
+            recentPlays: 0,
+            ctx: {},
             plays: 0,
             skips: 0,
             likes: 0,
             dislikes: 0,
             lastAt: 0
           };
-          a.score += w;
-          if (r.outcome === "complete" || r.outcome === "partial") a.plays++;
+          const decayShort = Math.pow(0.5, age / this.HALF_SHORT_MS);
+          const decayLong = Math.pow(0.5, age / this.HALF_LONG_MS);
+          a.short += baseW * decayShort;
+          a.long += baseW * decayLong;
+          if (r.outcome === "complete" || r.outcome === "partial") {
+            a.plays++;
+            if (age < this.FATIGUE_WINDOW_MS) a.recentPlays++;
+          }
           if (r.outcome === "skip") a.skips++;
           if (r.outcome === "like") a.likes++;
           if (r.outcome === "dislike") a.dislikes++;
+          if (baseW > 0) {
+            a.pos += baseW;
+            posTotal += baseW;
+            const b = this.timeBucket(at);
+            a.ctx[b] = (a.ctx[b] || 0) + baseW;
+            ctxTotal[b] = (ctxTotal[b] || 0) + baseW;
+          }
           if ((Number(r.at) || 0) > a.lastAt) a.lastAt = Number(r.at) || 0;
           artists.set(aid, a);
         }
       }
 
-      return { artists, tracks };
+      for (const a of artists.values()) {
+        a.score = 0.65 * a.short + 0.35 * a.long;
+      }
+
+      return { artists, tracks, ctxTotal, posTotal };
     },
 
     topArtists(profile, limit = 12, blockedArtists = new Set()) {
@@ -138,15 +246,37 @@
       upcomingTracks = [],
       relatedArtists = null,
       balanceDiscovery = false,
+      onlineModel = null,
+      shake = false,
       now = Date.now(),
       rnd = Math.random
     } = {}) {
       const seen = new Map();
       const recentWindowMs = 6 * 60 * 60 * 1000;
       const f = filters && typeof filters === "object" ? filters : {};
+      const bucket = this.timeBucket(now);
       let effDiscovery = discovery;
       if (f.character === "favorite" || session?.favoriteBoost) effDiscovery = Math.min(discovery, 0.12);
       else if (f.character === "unfamiliar") effDiscovery = Math.max(discovery, 0.85);
+      const isShake = Boolean(shake || session?.shakeBoost);
+      if (isShake) effDiscovery = Math.max(effDiscovery, Math.min(0.9, effDiscovery + 0.18));
+
+      const hasMoodCands = Boolean(f.mood && (candidates || []).some((c) => c?.moodTag === f.mood));
+      const hasActivityCands = Boolean(f.activity && (candidates || []).some((c) => c?.activityTag === f.activity));
+
+      // Source convergence: artists recommended by multiple independent seeds/sources
+      const artistSources = new Map();
+      for (const c of candidates || []) {
+        const aid = String(c?.artistId || "");
+        const src = String(c?.sourceKey || c?.reason || "");
+        if (!aid || !src) continue;
+        let set = artistSources.get(aid);
+        if (!set) {
+          set = new Set();
+          artistSources.set(aid, set);
+        }
+        set.add(src);
+      }
 
       for (const c of candidates || []) {
         const id = String(c.id || "");
@@ -192,15 +322,32 @@
           score += (f.character === "favorite" || session?.favoriteBoost) ? 1.1 : 0.55;
         }
 
+        // Time-of-day context fit, source convergence, artist fatigue & online learned correction
+        const conv = aid ? Math.min(1, Math.max(0, ((artistSources.get(aid)?.size || 1) - 1) / 2)) : 0;
+        const features = this.extractFeatures({ ...c, id, artistId: aid }, { profile, favoriteArtists, bucket, convergence: conv });
+        if (conv > 0) {
+          score += conv * 0.4;
+        }
+        if (features.context) {
+          score += features.context * 0.35;
+        }
+        if (features.fatigue > 0 && f.character !== "favorite" && !session?.favoriteBoost) {
+          score -= features.fatigue * 0.45 * (0.5 + effDiscovery * 0.5);
+        }
+        if (onlineModel) {
+          score += this.onlineScore(features, onlineModel);
+        }
+
         // Live session momentum (My Wave style real-time adaptation + 1-hop graph propagation)
         if (session && aid) {
+          const posScale = Number.isFinite(session.positiveScale) ? session.positiveScale : 1;
           if (session.dislikedArtists?.has(aid)) score -= 3.0;
           const sessSkips = session.skippedArtists?.get(aid) || 0;
           if (sessSkips > 0) score -= Math.min(3.2, sessSkips * 1.15);
           else if (session.avoidedArtists?.has(aid)) score -= 1.15;
-          if (session.likedArtists?.has(aid)) score += 0.85;
-          else if (session.completedArtists?.has(aid)) score += 0.4;
-          else if (session.boostedNeighbors?.has(aid)) score += 0.45;
+          if (session.likedArtists?.has(aid)) score += 0.85 * posScale;
+          else if (session.completedArtists?.has(aid)) score += 0.4 * posScale;
+          else if (session.boostedNeighbors?.has(aid)) score += 0.45 * posScale;
         }
 
         // Character filter scoring
@@ -215,9 +362,15 @@
           if (rank > 0) score += Math.min(1.6, Math.log10(Math.max(1000, rank)) * 0.28);
         }
 
-        // Mood & activity tag boost
-        if (f.mood && c.moodTag === f.mood) score += 1.15;
-        if (f.activity && c.activityTag === f.activity) score += 1.15;
+        // Mood & activity tag boost (with soft penalty for untagged candidates when tagged pool exists)
+        if (f.mood) {
+          if (c.moodTag === f.mood) score += 2.2;
+          else if (hasMoodCands) score -= 1.4;
+        }
+        if (f.activity) {
+          if (c.activityTag === f.activity) score += 2.2;
+          else if (hasActivityCands) score -= 1.4;
+        }
 
         // Language preference
         if (f.language) {
@@ -225,12 +378,14 @@
           else score -= 1.65;
         }
 
-        // Small jitter so regenerating a mix feels fresh
-        score += (rnd() - 0.5) * 0.35;
+        // Small jitter so regenerating a mix feels fresh (wider on Shake Flow+)
+        score += (rnd() - 0.5) * (isShake ? 0.55 : 0.35);
 
         const prev = seen.get(id);
         if (!prev || score > prev.score) {
-          seen.set(id, { ...c, id, artistId: aid, score });
+          const entry = { ...c, id, artistId: aid, score };
+          Object.defineProperty(entry, "_features", { value: features, enumerable: false, configurable: true });
+          seen.set(id, entry);
         }
       }
 
@@ -596,6 +751,7 @@
         this._session.consecutiveSkips = Math.max(0, this._session.consecutiveSkips - 1);
       }
       this._recomputeSessionNeighbors?.();
+      this._rollbackOnlineFeedback?.(id, "dislike");
       this._recentDislikeKeys?.delete?.(`track:${id}`);
       if (isLast) CD.setSetting("reco:lastBlock", null);
       CD.renderPanel();
@@ -628,6 +784,7 @@
       this._session?.dislikedArtists?.delete?.(id);
       this._session?.skippedArtists?.delete?.(id);
       this._recomputeSessionNeighbors?.();
+      this._rollbackOnlineFeedback?.(id, "dislike_artist");
       this._recentDislikeKeys?.delete?.(`artist:${id}`);
       this._CD.renderPanel();
       if (!fromNative) return this._syncUnblock("artist", id);

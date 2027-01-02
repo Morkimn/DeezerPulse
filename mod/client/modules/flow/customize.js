@@ -302,7 +302,7 @@
             <div class="cd-flow-modal-body" id="cd-flow-modal-body">
               <div class="cd-flow-tab-track" id="cd-flow-tab-track">
                 <div class="cd-flow-tab-pane active" data-pane="filters">${filtersPaneHtml}</div>
-                <div class="cd-flow-tab-pane" data-pane="params">${paramsPaneHtml}</div>
+                <div class="cd-flow-tab-pane" data-pane="params" inert>${paramsPaneHtml}</div>
               </div>
             </div>
           </div>
@@ -347,7 +347,11 @@
               b.setAttribute("aria-selected", String(on));
             });
             panes.forEach((p) => {
-              p.classList.toggle("active", p.dataset.pane === target);
+              const on = p.dataset.pane === target;
+              p.classList.toggle("active", on);
+              p.inert = !on;
+              if (on) p.removeAttribute?.("inert");
+              else p.setAttribute?.("inert", "");
             });
           });
         });
@@ -370,23 +374,33 @@
           if (atTop || atBottom) e.preventDefault();
         }, { passive: false });
 
-        const applyStreamChanges = () => {
+        const applyStreamChanges = (expectedRequest) => {
           this._pendingApply = null;
           if (this._applyTimer) {
             clearTimeout(this._applyTimer);
             this._applyTimer = null;
           }
+          if (CD.dz.playbackRequest !== expectedRequest) return;
           CD.modules.get("audio")?.attachAnalyser?.();
           if (isNative) {
             this._startNativeFlow({ ...draft }, { silent: true });
           } else if (reco?.active) {
-            reco.generateMix?.(reco._lastKind || "foryou", { filters: { ...draft }, silent: true });
+            if (typeof reco.refreshActiveMix === "function") {
+              reco.refreshActiveMix({ filters: { ...draft }, silent: true });
+            } else {
+              reco.generateMix?.(reco._lastKind || "foryou", {
+                filters: { ...draft },
+                silent: true,
+                seedArtist: reco._lastKind === "seed" ? reco._lastMix?.seedArtist || null : null
+              });
+            }
           }
         };
 
         const scheduleAutoApply = () => {
           if (this._applyTimer) clearTimeout(this._applyTimer);
-          this._pendingApply = applyStreamChanges;
+          const expectedRequest = CD.dz.playbackRequest;
+          this._pendingApply = () => applyStreamChanges(expectedRequest);
           this._applyTimer = setTimeout(() => {
             this._applyTimer = null;
             if (this._pendingApply) this._pendingApply();
@@ -589,6 +603,7 @@
 
         const resetBtn = backdrop.querySelector("#cd-flow-reset-btn");
         resetBtn.addEventListener("click", () => {
+          this._shaken = false;
           if (resetBtn.classList) {
             resetBtn.classList.remove("cd-spinning");
             void resetBtn.offsetWidth;

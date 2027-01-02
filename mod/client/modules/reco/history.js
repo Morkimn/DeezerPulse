@@ -329,13 +329,15 @@
       const cur = this._activeTrack;
       if (!cur) return;
       this._activeTrack = null;
+      const effectiveReason = (reason === "switch" && cur.replaceReason) ? cur.replaceReason : reason;
+      const isWaveReplace = effectiveReason === "shake" || effectiveReason === "replace";
       // The dislike has already supplied feedback for this playback.
       if (cur.disliked) return;
 
       const dur = Math.max(1, Number(cur.duration) || 180);
       const ratio = cur.playedSec / dur;
       const elapsedMs = this._activePlayedMs(cur);
-      const isFastManualSkip = reason === "switch" && !cur.autoSkipped && (
+      const isFastManualSkip = effectiveReason === "switch" && !cur.autoSkipped && (
         (cur.playedSec >= 1 && cur.playedSec < 3) ||
         (cur.playedSec === 0 && cur.wasPlaying && elapsedMs >= 400)
       );
@@ -350,10 +352,11 @@
 
       let outcome = "partial";
       if (ratio >= 0.72 || cur.playedSec >= 120) outcome = "complete";
-      else if (reason === "switch" && !cur.autoSkipped && ratio < 0.22) outcome = "skip";
+      else if (isWaveReplace) return;
+      else if (effectiveReason === "switch" && !cur.autoSkipped && ratio < 0.22) outcome = "skip";
 
       if (outcome === "complete") {
-        this._recordSessionFeedback?.("complete", cur);
+        this._recordSessionFeedback?.("complete", cur, isWaveReplace ? { fromReplace: true } : undefined);
       } else if (outcome === "skip") {
         const skipsInRow = this._recordSessionFeedback?.("skip", cur) || 0;
         if (this._flowPlusActive && skipsInRow >= 2 && !this._busy) {

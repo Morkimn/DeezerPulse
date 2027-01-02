@@ -219,6 +219,8 @@
           const card = document.createElement("button");
           card.type = "button";
           card.className = "cd-flow-artist-card";
+          if (card.dataset) card.dataset.artistId = String(a.id);
+          card.setAttribute?.("data-artist-id", String(a.id));
           card.innerHTML = `
             <div class="cd-flow-artist-art">
               ${imgUrl ? `<img src="${CD.esc(imgUrl)}" alt="" loading="lazy">` : `<div class="cd-flow-artist-ph">${CD.esc((a.name || "?").slice(0, 1).toUpperCase())}</div>`}
@@ -232,12 +234,27 @@
               CD.toast("Модуль Flow+ отключён");
               return;
             }
+            const isSameSeed = Boolean(
+              reco._flowPlusActive &&
+              reco._lastKind === "seed" &&
+              String(reco._lastMix?.seedArtist?.id || "") === String(a.id)
+            );
             this.setMode("flow_plus");
             CD.modules.get("audio")?.attachAnalyser?.();
+            if (isSameSeed && CD.dz.state()?.song?.id) {
+              const st = CD.dz.state();
+              this._setOptimisticPlayState?.(st?.playing ? "play" : "pause");
+              CD.dz.togglePlay();
+              this._syncDynamicUi?.();
+              return;
+            }
+            this._shaken = false;
             reco.generateMix("seed", { seedArtist: { id: a.id, name: a.name } });
+            this._syncDynamicUi?.();
           });
           grid.appendChild(card);
         });
+        this._syncDynamicUi?.();
       } catch (err) {
         if (current()) this._scheduleArtistRetry();
         this._CD?.log?.("flow artists render error:", err);

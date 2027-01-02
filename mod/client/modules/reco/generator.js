@@ -126,6 +126,7 @@
         consecutiveSkips: 0,
         skipStreakId: this._nextSkipStreakId(),
         favoriteBoost: false,
+        positiveScale: 1,
         clusterOffset: 0
       };
       return this._session;
@@ -165,15 +166,89 @@
       }
     },
 
-    _recordSessionFeedback(kind, song) {
+    _cloneOnlineModel(m) {
+      if (!m || typeof m !== "object") return null;
+      return {
+        w: { ...(m.w || {}) },
+        bias: Number(m.bias) || 0,
+        n: Number(m.n) || 0,
+        minEvents: Number(m.minEvents) || 20
+      };
+    },
+
+    _learnFromFeedback(kind, song) {
+      const tid = String(song?.id || "");
+      const aid = String(song?.artistId || "");
+      if (!tid || !this._CD) return;
+      const y = (kind === "like" || kind === "complete") ? 1
+        : (kind === "skip" || kind === "dislike" || kind === "dislike_artist") ? 0
+          : null;
+      if (y === null) return;
+      const active = this._activeTrack;
+      const startedAt = song?.startedAt || (active && String(active.id) === tid ? active.startedAt : 0);
+      const learnKey = startedAt ? `listen:${tid}:${startedAt}` : `mix:${this._lastMix?.at || 0}:${tid}`;
+      if (!this._onlineLearnedIds) this._onlineLearnedIds = new Set();
+      if (this._onlineLearnedIds.has(learnKey)) return;
+      const track = this._lastMix?.tracks?.find((t) => String(t?.id || "") === tid);
+      const features = track?._features || this._trackFeatures?.get(tid);
+      if (!features) return;
+      if (!this._trackFeatures) this._trackFeatures = new Map();
+      this._trackFeatures.set(tid, { ...features });
+      if (this._trackFeatures.size > 80) {
+        const oldest = this._trackFeatures.keys().next().value;
+        this._trackFeatures.delete(oldest);
+      }
+      this._onlineLearnedIds.add(learnKey);
+      if (this._onlineLearnedIds.size > 64) {
+        const oldestKey = this._onlineLearnedIds.values().next().value;
+        this._onlineLearnedIds.delete(oldestKey);
+      }
+      const prev = this._cloneOnlineModel(this._CD.getSetting("reco:onlineModel", null));
+      const next = RecoEngine.learnOnline(prev, features, y);
+      if (!Array.isArray(this._onlineHistory)) this._onlineHistory = [];
+      this._onlineHistory.push({ tid, aid, kind, learnKey, prevModel: prev, features: { ...features }, y });
+      if (this._onlineHistory.length > 32) this._onlineHistory.shift();
+      this._CD.setSetting("reco:onlineModel", next);
+    },
+
+    _rollbackOnlineFeedback(id, targetKind = "dislike") {
+      if (!id || !this._CD || !Array.isArray(this._onlineHistory) || !this._onlineHistory.length) return;
+      const keyId = String(id);
+      let idx = -1;
+      for (let i = this._onlineHistory.length - 1; i >= 0; i--) {
+        const h = this._onlineHistory[i];
+        if (targetKind === "dislike_artist") {
+          if (h.kind === "dislike_artist" && h.aid === keyId) { idx = i; break; }
+        } else if (h.kind === targetKind && h.tid === keyId) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx === -1) return;
+      const removed = this._onlineHistory[idx];
+      const baseModel = this._cloneOnlineModel(removed.prevModel);
+      const tail = this._onlineHistory.slice(idx + 1);
+      this._onlineHistory.splice(idx, 1);
+      let model = baseModel;
+      for (const step of tail) {
+        step.prevModel = this._cloneOnlineModel(model);
+        model = RecoEngine.learnOnline(model, step.features, step.y);
+      }
+      if (removed.learnKey) this._onlineLearnedIds?.delete(removed.learnKey);
+      this._CD.setSetting("reco:onlineModel", model);
+    },
+
+    _recordSessionFeedback(kind, song, { fromReplace = false } = {}) {
       const s = this._ensureSession();
       const aid = String(song?.artistId || "");
       const tid = String(song?.id || "");
       if (tid && kind !== "dislike_artist") s.recentTrackIds.add(tid);
+      this._learnFromFeedback(kind, song);
 
       if (kind === "like") {
         s.consecutiveSkips = 0;
         s.skipStreakId = this._nextSkipStreakId();
+        s.positiveScale = 1;
         if (aid) {
           s.likedArtists.add(aid);
           s.skippedArtists.delete(aid);
@@ -185,10 +260,14 @@
       if (kind === "complete") {
         s.consecutiveSkips = 0;
         s.skipStreakId = this._nextSkipStreakId();
+        if (!fromReplace) {
+          const curScale = Number.isFinite(s.positiveScale) ? s.positiveScale : 1;
+          s.positiveScale = Math.min(1, curScale + 0.35);
+        }
         if (aid) {
           s.completedArtists.add(aid);
           this._recomputeSessionNeighbors();
-          if (!s.vibeAnchor) s.vibeAnchor = { id: aid, name: String(song?.artist || ""), score: 4 };
+          if (!fromReplace && !s.vibeAnchor) s.vibeAnchor = { id: aid, name: String(song?.artist || ""), score: 4 };
         }
         return 0;
       }
@@ -237,14 +316,46 @@
         s.skipStreakId = this._nextSkipStreakId();
         s.clusterOffset = (s.clusterOffset || 0) + 1;
         s.vibeAnchor = null;
-        s.likedArtists.clear();
-        s.completedArtists.clear();
+        s.positiveScale = Math.max(0.15, (Number.isFinite(s.positiveScale) ? s.positiveScale : 1) * 0.35);
         s.pivotAvoidCluster = s.lastClusterIds?.size ? new Set(s.lastClusterIds) : null;
         this._recomputeSessionNeighbors();
         if (!silent) CD?.toast("Flow+: меняем стиль волны");
         if (regenerate && this._flowPlusActive) {
           return this.generateMix(this._lastKind || "foryou", { silent: true });
         }
+        return true;
+      }
+
+      if (action === "shake") {
+        s.favoriteBoost = false;
+        s.consecutiveSkips = 0;
+        s.skipStreakId = this._nextSkipStreakId();
+        s.clusterOffset = (s.clusterOffset || 0) + 1;
+        s.vibeAnchor = null;
+        s.positiveScale = Math.max(0.15, (Number.isFinite(s.positiveScale) ? s.positiveScale : 1) * 0.35);
+        const isSeedMode = (this._lastKind || "foryou") === "seed";
+        if (isSeedMode) {
+          s.pivotAvoidCluster = null;
+        } else {
+          const avoid = new Set(s.lastClusterIds || []);
+          for (const t of this._lastMix?.tracks || []) {
+            if (t?.artistId) avoid.add(String(t.artistId));
+          }
+          s.pivotAvoidCluster = avoid.size ? avoid : null;
+        }
+        this._recomputeSessionNeighbors();
+        if (regenerate) {
+          return this.refreshActiveMix({ shake: true, silent });
+        }
+        return true;
+      }
+
+      if (action === "reset_shake") {
+        s.clusterOffset = 0;
+        s.positiveScale = 1;
+        s.pivotAvoidCluster = null;
+        s.vibeAnchor = null;
+        this._recomputeSessionNeighbors();
         return true;
       }
 
@@ -301,12 +412,13 @@
         const hasAlternative = Boolean(avoidCluster && clusters.some((c) => !overlapsAvoid(c)));
         const scoreCluster = (cluster) => {
           if (!session) return 0.5;
+          const posScale = Number.isFinite(session.positiveScale) ? session.positiveScale : 1;
           let wins = 0;
           let losses = 0;
           for (const a of cluster) {
-            if (session.likedArtists?.has(a.id)) wins += 2.5;
-            if (session.completedArtists?.has(a.id)) wins += 1.2;
-            if (session.boostedNeighbors?.has(a.id)) wins += 0.6;
+            if (session.likedArtists?.has(a.id)) wins += 2.5 * posScale;
+            if (session.completedArtists?.has(a.id)) wins += 1.2 * posScale;
+            if (session.boostedNeighbors?.has(a.id)) wins += 0.6 * posScale;
             const skips = session.skippedArtists?.get(a.id) || 0;
             if (skips > 0) losses += skips * 2.0;
             if (session.dislikedArtists?.has(a.id)) losses += 4.0;
@@ -362,18 +474,18 @@
       const CD = this._CD;
       const q = queries[Math.floor(Math.random() * queries.length)];
       if (!q) return;
-      const found = await CD.net.json(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=4`).catch(() => null);
-      const playlists = (found?.data || []).slice(0, 2);
+      const found = await CD.net.json(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(q)}&limit=6`).catch(() => null);
+      const playlists = (found?.data || []).slice(0, 3);
       if (!current()) return;
       await Promise.all(
         playlists.map(async (pl) => {
-          const res = await CD.net.json(`https://api.deezer.com/playlist/${pl.id}/tracks?limit=20`).catch(() => null);
+          const res = await CD.net.json(`https://api.deezer.com/playlist/${pl.id}/tracks?limit=25`).catch(() => null);
           for (const t of res?.data || []) {
             const extra = tagKey ? { [tagKey]: tagVal } : {};
             if (tagVal === "instrumental") extra.isInstrumental = true;
             const mapped = this._mapApiTrack(t, reasonLabel, extra);
             if (mapped) {
-              mapped.baseScore = 1.15;
+              mapped.baseScore = 1.45;
               candidates.push(mapped);
             }
           }
@@ -395,7 +507,16 @@
       }
     },
 
-    async _generateMix(kind, { filters = null, append = false, insertNext = false, silent = false, seedArtist = null, autoPlay = true }) {
+    refreshActiveMix(options = {}) {
+      if (!this.active) return Promise.resolve([]);
+      const kind = options.kind || this._lastKind || "foryou";
+      const seedArtist = options.seedArtist !== undefined
+        ? options.seedArtist
+        : (kind === "seed" ? this._lastMix?.seedArtist || null : null);
+      return this.generateMix(kind, { ...options, seedArtist });
+    },
+
+    async _generateMix(kind, { filters = null, append = false, insertNext = false, silent = false, seedArtist = null, autoPlay = true, shake = false }) {
       if (!this.active || (append && (this._busy || !this._flowPlusActive || !this._lastMix))) return [];
       const run = this._run;
       const CD = this._CD;
@@ -463,6 +584,7 @@
           let seeds = [];
           if (anchor?.id && !blocked.artists.has(String(anchor.id))) {
             seeds = [{ id: String(anchor.id), name: String(anchor.name || ""), score: 6 }];
+            session.pivotAvoidCluster = null;
           } else {
             seeds = this._pickClusterSeeds(profile, blocked, session, favArtistsList, 5);
             if (!seeds.length && currentSong?.artistId) {
@@ -470,7 +592,8 @@
             }
           }
 
-          const hasCuratedFilter = Boolean(activeFilters.activity || activeFilters.mood || activeFilters.language === "instrumental");
+          const hasMoodOrActivity = Boolean(activeFilters.activity || activeFilters.mood);
+          const hasCuratedFilter = Boolean(hasMoodOrActivity || activeFilters.language === "instrumental");
           if (!seeds.length && !hasCuratedFilter && activeFilters.character !== "popular") {
             if (!silent) CD.toast("Пока мало данных — включите любой трек или выберите настроение в «Настроить».");
             return;
@@ -492,7 +615,7 @@
               .filter(t => kind !== "seed" || String(t.artistId) === String(anchor?.id))
               .filter(t => !append || !this._flowPlusIds.has(t.id))
               .filter(t => !insertNext || !session.avoidedArtists?.has(String(t.artistId)) || activeClusterIds.has(String(t.artistId)))
-              .slice(0, 60);
+              .slice(0, hasMoodOrActivity ? 25 : 60);
             for (const t of lovedCands) {
               const strong = t.likes > 0 || t.score >= 2.2;
               const inCluster = hasGraph && activeClusterIds.has(String(t.artistId));
@@ -511,7 +634,7 @@
           }
 
           const effectiveDiscovery = kind === "discovery" ? Math.max(0.75, discovery) : discovery;
-          const topSeedSlice = seeds.slice(0, kind === "seed" ? 1 : 5);
+          const topSeedSlice = seeds.slice(0, kind === "seed" ? 1 : (hasMoodOrActivity ? 3 : 5));
           const tasks = [];
 
           for (const seed of topSeedSlice) {
@@ -620,7 +743,7 @@
           previousTracks: previous.slice(0, splitAt),
           upcomingTracks: previous.slice(splitAt, splitAt + 29),
           relatedArtists: this._artistRelated,
-          balanceDiscovery: kind === "foryou" || kind === "discovery",
+          balanceDiscovery: (kind === "foryou" || kind === "discovery") && !activeFilters.activity && !activeFilters.mood,
           artistLimit: CD.getSetting("reco:artistLimit", 3),
           profile,
           blockedTracks: this._getBlocked().tracks,
@@ -631,6 +754,8 @@
           session,
           discovery: effectiveDiscovery,
           filters: rankFilters,
+          onlineModel: CD.getSetting("reco:onlineModel", null),
+          shake,
           excludeIds,
           limit: append ? 20 : 30
         });
@@ -675,13 +800,22 @@
         } else {
           this._lastMix = { kind, seedArtist: anchor, at: Date.now(), filters: activeFilters, tracks };
           this._flowPlusIds = new Set(ids);
+          const activeBeforePlay = this._activeTrack;
+          const flushReason = shake ? "shake" : "replace";
+          if (activeBeforePlay) activeBeforePlay.replaceReason = flushReason;
           if (CD.dz.play(ids, 0)) {
+            if (this._activeTrack === activeBeforePlay) {
+              this._flushActive?.(flushReason);
+            }
             this._flowPlusActive = true;
-            if (!silent) CD.toast(`Flow+: запущено ${tracks.length} треков.`);
+            if (!silent) CD.toast(shake ? "Flow+: волна встряхнута" : `Flow+: запущено ${tracks.length} треков.`);
             if (CD.getSetting("reco:autoExportPlaylist", false) === true && typeof this.saveMixToPlaylist === "function") {
               this.saveMixToPlaylist({ tracks, silent: true, automatic: true }).catch(err => CD.log("Flow+ export:", err));
             }
           } else {
+            if (activeBeforePlay && activeBeforePlay.replaceReason === flushReason) {
+              delete activeBeforePlay.replaceReason;
+            }
             this._flowPlusActive = false;
             if (!silent) CD.toast(`Микс собран (${tracks.length} треков), но плеер Deezer ещё не готов.`);
           }

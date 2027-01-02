@@ -12,7 +12,13 @@
         return function (...args) {
           if (disposed) return;
           try {
-            return fn.apply(this, args);
+            const res = fn.apply(this, args);
+            if (res && typeof res.then === "function") {
+              return Promise.resolve(res).catch((err) => {
+                CD.recordModuleError?.(ownerId, label, err);
+              });
+            }
+            return res;
           } catch (err) {
             CD.recordModuleError?.(ownerId, label, err);
           }
@@ -52,8 +58,22 @@
           return add(() => target.removeEventListener?.(event, wrapped, opts));
         },
         timeout(fn, ms) {
-          const id = setTimeout(guard(`timeout:${ms}`, fn), ms);
-          return add(() => clearTimeout(id));
+          if (disposed) return () => {};
+          let active = true;
+          const wrapped = guard(`timeout:${ms}`, fn);
+          const cleanup = () => {
+            if (!active) return;
+            active = false;
+            clearTimeout(id);
+          };
+          const id = setTimeout(() => {
+            if (!active) return;
+            active = false;
+            const idx = cleanups.indexOf(cleanup);
+            if (idx !== -1) cleanups.splice(idx, 1);
+            wrapped();
+          }, ms);
+          return add(cleanup);
         },
         interval(fn, ms) {
           const id = setInterval(guard(`interval:${ms}`, fn), ms);

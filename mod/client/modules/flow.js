@@ -465,6 +465,95 @@
       this._navItem?.classList.remove("cd-flow-nav-active");
     },
 
+    _resolveCfgButtonState() {
+      const mode = this.getMode();
+      const labels = this._getFilterLabelMap?.() || {};
+      if (mode === "flow") {
+        const nf = this.getNativeFlowFilters();
+        const parts = [];
+        if (nf.mood && labels.nativeMood?.[nf.mood]) parts.push(labels.nativeMood[nf.mood]);
+        if (nf.genre && labels.nativeGenre?.[nf.genre]) parts.push(labels.nativeGenre[nf.genre]);
+        return {
+          active: parts.length > 0,
+          label: parts[0] || "Настроить",
+          extraParts: parts.slice(1)
+        };
+      }
+      const reco = this._CD?.modules?.get("reco");
+      const f = reco?.getFlowFilters?.() || {};
+      const ordered = [];
+      for (const k of ["activity", "character", "mood", "language"]) {
+        if (f[k] && labels[k]?.[f[k]]) ordered.push(labels[k][f[k]]);
+      }
+      const seedName = (reco?._flowPlusActive && reco._lastKind === "seed" && reco._lastMix?.seedArtist?.name)
+        ? String(reco._lastMix.seedArtist.name).trim()
+        : "";
+      if (seedName) {
+        return {
+          active: true,
+          label: seedName,
+          extraParts: ordered
+        };
+      }
+      if (ordered.length > 0) {
+        return {
+          active: true,
+          label: ordered[0],
+          extraParts: ordered.slice(1)
+        };
+      }
+      if (this._shaken) {
+        return {
+          active: true,
+          label: "Свежий поток",
+          extraParts: []
+        };
+      }
+      return {
+        active: false,
+        label: "Настроить",
+        extraParts: []
+      };
+    },
+
+    _clearHeroFilters() {
+      const mode = this.getMode();
+      const wasShaken = Boolean(this._shaken);
+      this._shaken = false;
+      if (mode === "flow") {
+        const emptyNative = { mood: null, genre: null };
+        this.setNativeFlowFilters(emptyNative);
+        if (this._isNativeFlowPlaying()) {
+          this._startNativeFlow(emptyNative, { silent: true });
+        }
+        this._syncDynamicUi();
+        return;
+      }
+      const reco = this._CD?.modules?.get("reco");
+      const empty = { activity: null, character: null, mood: null, language: null };
+      const wasSeed = reco?._lastKind === "seed";
+      reco?.setFlowFilters?.(empty);
+      if (wasShaken) {
+        reco?.adjustWave?.("reset_shake", { regenerate: false, silent: true });
+      }
+      if (reco?.active && (reco._flowPlusActive || wasShaken)) {
+        this._CD?.modules?.get("audio")?.attachAnalyser?.();
+        this._pulseVisualizer?.();
+        if (wasSeed) {
+          reco.generateMix?.("foryou", { filters: empty, silent: true });
+        } else if (typeof reco.refreshActiveMix === "function") {
+          reco.refreshActiveMix({ filters: empty, silent: true });
+        } else {
+          reco.generateMix?.(reco._lastKind || "foryou", {
+            filters: empty,
+            silent: true
+          });
+        }
+        this._CD?.toast?.(wasShaken ? "Flow+: вернулись к обычной волне" : "Flow+: фильтры сброшены");
+      }
+      this._syncDynamicUi();
+    },
+
     _formatActiveFilters() {
       const mode = this.getMode();
       const labels = this._getFilterLabelMap?.() || {};
@@ -503,20 +592,42 @@
                 </div>
               </div>
               <div class="cd-flow-hero-actions" id="cd-flow-hero-actions">
-                <button type="button" class="cd-flow-icon-btn" id="cd-flow-hero-save-pl" title="Сохранить подборку Flow+ в приватный плейлист Deezer для телефона">
+                <button type="button" class="cd-flow-icon-btn cd-flow-shake-btn" id="cd-flow-shake-btn" title="Встряхнуть Flow+: сменить направление и перемешать рекомендации">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="8" y1="6" x2="21" y2="6"></line>
-                    <line x1="8" y1="12" x2="21" y2="12"></line>
-                    <line x1="8" y1="18" x2="15" y2="18"></line>
-                    <line x1="3" y1="6" x2="3.01" y2="6"></line>
-                    <line x1="3" y1="12" x2="3.01" y2="12"></line>
-                    <line x1="3" y1="18" x2="3.01" y2="18"></line>
-                    <line x1="19" y1="15" x2="19" y2="21"></line>
-                    <line x1="16" y1="18" x2="22" y2="18"></line>
+                    <polyline points="16 3 21 3 21 8"></polyline>
+                    <line x1="4" y1="20" x2="21" y2="3"></line>
+                    <polyline points="21 16 21 21 16 21"></polyline>
+                    <line x1="15" y1="15" x2="21" y2="21"></line>
+                    <line x1="4" y1="4" x2="9" y2="9"></line>
                   </svg>
-                  <span id="cd-flow-hero-save-pl-lbl">В плейлист</span>
+                  <span>Встряхнуть</span>
                 </button>
-                <button type="button" class="cd-flow-icon-btn" id="cd-flow-hero-open-pl" style="display:none" title="Открыть сохранённый плейлист Flow+ Mix в Deezer">↗</button>
+                <span class="cd-flow-actions-sep" aria-hidden="true"></span>
+                <div class="cd-flow-pl-group" id="cd-flow-pl-group">
+                  <button type="button" class="cd-flow-icon-btn cd-flow-pl-btn" id="cd-flow-hero-save-pl" title="Сохранить подборку Flow+ в приватный плейлист Deezer для телефона">
+                    <span class="cd-flow-pl-ico-wrap" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="8" y1="6" x2="21" y2="6"></line>
+                        <line x1="8" y1="12" x2="21" y2="12"></line>
+                        <line x1="8" y1="18" x2="15" y2="18"></line>
+                        <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                        <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                        <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                        <line x1="19" y1="15" x2="19" y2="21"></line>
+                        <line x1="16" y1="18" x2="22" y2="18"></line>
+                      </svg>
+                      <span class="cd-flow-pl-dot"></span>
+                    </span>
+                    <span class="cd-flow-pl-lbl" id="cd-flow-hero-save-pl-lbl">В плейлист</span>
+                  </button>
+                  <button type="button" class="cd-flow-icon-btn cd-flow-pl-open" id="cd-flow-hero-open-pl" title="Открыть сохранённый плейлист Flow+ Mix в Deezer" aria-label="Открыть сохранённый плейлист">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                      <polyline points="15 3 21 3 21 9"></polyline>
+                      <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
             <div class="cd-flow-hero-center">
@@ -534,15 +645,23 @@
                 <span class="cd-flow-play-title" id="cd-flow-play-title">Flow<span class="cd-flow-plus-badge">+</span></span>
               </button>
               <div class="cd-flow-subtitle" id="cd-flow-subtitle"></div>
-              <button type="button" class="cd-flow-cfg-btn" id="cd-flow-cfg-btn">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                  <line x1="4" y1="6" x2="20" y2="6"></line>
-                  <line x1="4" y1="12" x2="16" y2="12"></line>
-                  <line x1="4" y1="18" x2="12" y2="18"></line>
-                </svg>
-                <span>Настроить</span>
-                <span class="cd-flow-cfg-dot" id="cd-flow-cfg-dot"></span>
-              </button>
+              <div class="cd-flow-cfg-wrap" id="cd-flow-cfg-wrap">
+                <button type="button" class="cd-flow-cfg-btn" id="cd-flow-cfg-btn">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <line x1="4" y1="6" x2="20" y2="6"></line>
+                    <line x1="4" y1="12" x2="16" y2="12"></line>
+                    <line x1="4" y1="18" x2="12" y2="18"></line>
+                  </svg>
+                  <span id="cd-flow-cfg-label">Настроить</span>
+                  <span class="cd-flow-cfg-dot" id="cd-flow-cfg-dot"></span>
+                </button>
+                <button type="button" class="cd-flow-cfg-clear" id="cd-flow-cfg-clear" title="Сбросить фильтры" aria-label="Сбросить фильтры" tabindex="-1">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              </div>
             </div>
             <div class="cd-flow-busy-toast" id="cd-flow-busy-toast" role="status" aria-live="polite">
               <span class="cd-flow-busy-spin" aria-hidden="true"></span>
@@ -582,6 +701,25 @@
 
       page.querySelector("#cd-flow-play-cta").addEventListener("click", () => this._onHeroPlayClick());
       page.querySelector("#cd-flow-cfg-btn").addEventListener("click", () => this._openCustomize?.());
+      page.querySelector("#cd-flow-cfg-clear")?.addEventListener("click", () => this._clearHeroFilters());
+      page.querySelector("#cd-flow-shake-btn")?.addEventListener("click", (e) => {
+        const reco = this._CD.modules.get("reco");
+        if (!reco?.active) {
+          this._CD.toast("Модуль Flow+ отключён");
+          return;
+        }
+        const btn = e.currentTarget;
+        btn?.classList?.remove("is-shaking");
+        void btn?.offsetWidth;
+        btn?.classList?.add("is-shaking");
+        setTimeout(() => btn?.classList?.remove("is-shaking"), 450);
+        this._shaken = true;
+        this.setMode("flow_plus");
+        this._CD.modules.get("audio")?.attachAnalyser?.();
+        this._pulseVisualizer?.();
+        this._syncDynamicUi();
+        reco.adjustWave?.("shake");
+      });
       page.querySelector("#cd-flow-hero-save-pl")?.addEventListener("click", (e) => {
         const reco = this._CD.modules.get("reco");
         if (!reco?.active) {
@@ -611,8 +749,10 @@
             this._CD.toast("Модуль Flow+ отключён");
             return;
           }
+          this._shaken = false;
           this.setMode("flow_plus");
           this._CD.modules.get("audio")?.attachAnalyser?.();
+          this._syncDynamicUi();
           reco.generateMix(btn.dataset.kind);
         });
       });
@@ -634,20 +774,36 @@
       page.querySelector("#cd-flow-hero")?.classList?.toggle("is-plus", isPlus);
       page.querySelector("#cd-flow-seg")?.classList?.toggle("is-plus", isPlus);
       page.querySelector("#cd-flow-pills-stage")?.classList?.toggle("is-plus", isPlus);
-      page.querySelectorAll(".cd-flow-seg-btn").forEach((b) => {
+      page.querySelectorAll?.(".cd-flow-seg-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.mode === mode);
       });
       const nf = this.getNativeFlowFilters();
-      page.querySelectorAll("#cd-flow-native-pills button[data-mood]").forEach((b) => {
+      page.querySelectorAll?.("#cd-flow-native-pills button[data-mood]").forEach((b) => {
         b.classList.toggle("active", !isPlus && nf.mood === b.dataset.mood);
       });
-      page.querySelectorAll("#cd-flow-quick-pills button[data-kind]").forEach((b) => {
+      page.querySelectorAll?.("#cd-flow-quick-pills button[data-kind]").forEach((b) => {
         b.classList.toggle("active", isPlus && Boolean(reco?._flowPlusActive) && reco._lastKind === b.dataset.kind);
+      });
+      const activeSeedId = isPlus && reco?._flowPlusActive && reco._lastKind === "seed"
+        ? String(reco._lastMix?.seedArtist?.id || "")
+        : "";
+      page.querySelectorAll?.("#cd-flow-artist-grid .cd-flow-artist-card").forEach((card) => {
+        const cardAid = card.dataset?.artistId || card.getAttribute?.("data-artist-id") || "";
+        const isCardActive = Boolean(activeSeedId && cardAid === activeSeedId);
+        card.classList?.toggle("is-active", isCardActive);
+        card.classList?.toggle("is-playing", isCardActive && isPlayingActive);
+        const playBadge = card.querySelector?.(".cd-flow-artist-play");
+        if (playBadge) playBadge.textContent = (isCardActive && isPlayingActive) ? "❚❚" : "▶";
       });
 
       const iconEl = page.querySelector("#cd-flow-play-icon");
       const subEl = page.querySelector("#cd-flow-subtitle");
+      const cfgWrap = page.querySelector("#cd-flow-cfg-wrap");
+      const cfgLabelEl = page.querySelector("#cd-flow-cfg-label");
+      const cfgClearBtn = page.querySelector("#cd-flow-cfg-clear");
+      const shakeBtn = page.querySelector("#cd-flow-shake-btn");
       const dotEl = page.querySelector("#cd-flow-cfg-dot");
+      const plGroup = page.querySelector("#cd-flow-pl-group");
       const heroSaveBtn = page.querySelector("#cd-flow-hero-save-pl");
       const heroSaveLbl = page.querySelector("#cd-flow-hero-save-pl-lbl");
       const heroOpenBtn = page.querySelector("#cd-flow-hero-open-pl");
@@ -665,6 +821,8 @@
         const savingPl = Boolean(reco?._playlistSaveBusy);
         const savedPl = reco?.getExportedPlaylist?.() || null;
         heroSaveBtn.disabled = savingPl;
+        plGroup?.classList?.toggle("has-saved", Boolean(savedPl));
+        plGroup?.classList?.toggle("is-saving", savingPl);
         if (heroSaveLbl) {
           heroSaveLbl.textContent = savingPl ? "Сохраняем…" : (savedPl ? `В «${savedPl.title}»` : "В плейлист");
         }
@@ -672,17 +830,27 @@
           ? `Обновить приватный плейлист «${savedPl.title}» для телефона (Shift+клик — создать новый)`
           : "Собрать и сохранить подборку Flow+ в приватный плейлист Deezer для телефона";
         if (heroOpenBtn) {
-          heroOpenBtn.style.display = savedPl ? "" : "none";
+          heroOpenBtn.tabIndex = savedPl ? 0 : -1;
           if (savedPl) heroOpenBtn.title = `Открыть «${savedPl.title}» в Deezer`;
         }
       }
 
-      const filterParts = this._formatActiveFilters();
-      if (dotEl) dotEl.classList.toggle("show", filterParts.length > 0);
+      const cfgState = this._resolveCfgButtonState();
+      if (cfgWrap) cfgWrap.classList.toggle("is-active", cfgState.active);
+      if (cfgLabelEl) cfgLabelEl.textContent = cfgState.label;
+      if (cfgClearBtn) cfgClearBtn.tabIndex = cfgState.active ? 0 : -1;
+      if (shakeBtn) {
+        const compactShake = Boolean(isPlus && this._shaken);
+        shakeBtn.classList.toggle("is-compact", compactShake);
+        shakeBtn.title = compactShake
+          ? "Встряхнуть Flow+ ещё раз"
+          : "Встряхнуть Flow+: сменить направление и перемешать рекомендации";
+      }
+      if (dotEl) dotEl.classList.toggle("show", cfgState.extraParts.length > 0);
       page.querySelector("#cd-flow-busy-toast")?.classList?.toggle("show", busy);
       if (subEl) {
-        if (filterParts.length) {
-          subEl.textContent = filterParts.join(" · ");
+        if (cfgState.extraParts.length) {
+          subEl.textContent = cfgState.extraParts.join(" · ");
           subEl.style.display = "";
         } else {
           subEl.textContent = "";
@@ -729,7 +897,11 @@
       });
       wrap.querySelector("#cd-flow-refresh-mix")?.addEventListener("click", () => {
         this.setMode("flow_plus");
-        reco?.generateMix?.(reco._lastKind || "foryou", { seedArtist: reco._lastMix?.seedArtist });
+        if (typeof reco?.refreshActiveMix === "function") {
+          reco.refreshActiveMix();
+        } else {
+          reco?.generateMix?.(reco._lastKind || "foryou", { seedArtist: reco._lastMix?.seedArtist });
+        }
       });
       const list = wrap.querySelector("#cd-flow-queue-list");
       tracks.forEach((t, idx) => {

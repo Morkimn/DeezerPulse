@@ -1363,9 +1363,9 @@ test("Flow+ fallback appends to both the player and the exported queue", async (
 test("Flow+ offline benchmark: seeded ranking is reproducible, diverse and avoids skipped tracks", () => {
   const { ctx } = mixRuntime();
   const engine = ctx.window.CleanDeezerRecoEngine;
-  const now = Date.now();
+  const now = 1700000000000;
   const history = [];
-  for (let a = 1; a <= 10; a++) {
+  for (let a = 1; a <= 15; a++) {
     history.push({ trackId: `${a}01`, artistId: String(a), artist: `Art ${a}`, outcome: "like", at: now - 86400000 });
     history.push({ trackId: `${a}02`, artistId: String(a), artist: `Art ${a}`, outcome: "skip", at: now - 3600000 });
     history.push({ trackId: `${a}02`, artistId: String(a), artist: `Art ${a}`, outcome: "skip", at: now - 1800000 });
@@ -1378,8 +1378,9 @@ test("Flow+ offline benchmark: seeded ranking is reproducible, diverse and avoid
     }
   }
 
-  const run1 = engine.rankCandidates(candidates, { profile, limit: 20, maxPerArtist: 2, discoveryPct: 40, rnd: engine.createRng(42) });
-  const run2 = engine.rankCandidates(candidates, { profile, limit: 20, maxPerArtist: 2, discoveryPct: 40, rnd: engine.createRng(42) });
+  const opts = { profile, limit: 20, artistLimit: 2, discovery: 0.4, balanceDiscovery: true, now };
+  const run1 = engine.rankCandidates(candidates, { ...opts, rnd: engine.createRng(42) });
+  const run2 = engine.rankCandidates(candidates, { ...opts, rnd: engine.createRng(42) });
   assert.deepEqual(run1.map(t => t.id), run2.map(t => t.id));
 
   const m = engine.evaluateMixMetrics(run1, profile);
@@ -1387,8 +1388,277 @@ test("Flow+ offline benchmark: seeded ranking is reproducible, diverse and avoid
   assert.equal(m.uniqueTracks, 20);
   assert.ok(m.maxArtistCount <= 2, `expected <= 2 tracks per artist, got ${m.maxArtistCount}`);
   assert.ok(m.artistDiversity >= 0.5, `expected artistDiversity >= 0.5, got ${m.artistDiversity}`);
-  assert.ok(m.discoveryRatio >= 0.25, `expected discoveryRatio >= 0.25, got ${m.discoveryRatio}`);
+  assert.ok(m.discoveryRatio >= 0.3 && m.discoveryRatio <= 0.5, `expected discoveryRatio near 0.4, got ${m.discoveryRatio}`);
   assert.equal(m.skippedOverlap, 0, "heavily skipped tracks should not surface in top 20");
+});
+
+test("evaluateMixMetrics treats only unseen tracks as discoveries and counts skipped overlap", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const now = 1700000000000;
+  const profile = engine.buildProfile([
+    { trackId: "1", artistId: "a1", outcome: "like", at: now - 1000 },
+    { trackId: "2", artistId: "a2", outcome: "play", at: now - 1000 },
+    { trackId: "3", artistId: "a3", outcome: "skip", at: now - 1000 },
+    { trackId: "4", artistId: "a4", outcome: "dislike", at: now - 1000 }
+  ], now);
+
+  assert.equal(engine.evaluateMixMetrics([{ id: "1", artistId: "a1" }], profile).discoveryRatio, 0);
+  assert.equal(engine.evaluateMixMetrics([{ id: "2", artistId: "a2" }], profile).discoveryRatio, 0);
+  const skipped = engine.evaluateMixMetrics([{ id: "3", artistId: "a3" }], profile);
+  assert.equal(skipped.discoveryRatio, 0);
+  assert.equal(skipped.skippedOverlap, 1);
+  assert.equal(engine.evaluateMixMetrics([{ id: "4", artistId: "a4" }], profile).discoveryRatio, 0);
+  assert.equal(engine.evaluateMixMetrics([{ id: "99", artistId: "a9" }], profile).discoveryRatio, 1);
+});
+
+test("refreshActiveMix preserves seedArtist while explicit seed mix uses current song artist", async () => {
+  const { cd, reco } = mixRuntime();
+  const urls = [];
+  cd.dz.state = () => ({ song: { id: "5", artistId: "22", artist: "Current" }, playing: true });
+  cd.dz.play = () => true;
+  cd.net.json = async url => {
+    urls.push(url);
+    return { data: [{ id: 99, title: "Hit", artist: { id: 11, name: "Seed" } }] };
+  };
+  reco._lastKind = "seed";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "11", name: "Seed" }, tracks: [] };
+
+  await reco.refreshActiveMix({ filters: { mood: "chill" }, silent: true });
+  assert.ok(urls.some(u => u.includes("/artist/11/")), `expected seed artist 11, got ${urls}`);
+  assert.ok(!urls.some(u => u.includes("/artist/22/")), `unexpected current artist 22 in ${urls}`);
+
+  urls.length = 0;
+  await reco.generateMix("seed", { silent: true });
+  assert.ok(urls.some(u => u.includes("/artist/22/")), `expected current artist 22, got ${urls}`);
+});
+
+test("Flow+ dual decay retains long-term favorites and fatigue penalizes overplayed artists", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const day = 86400000;
+  const now = new Date(2026, 4, 13, 14, 0, 0).getTime(); // Wed 14:00
+  const history = [
+    // Long-term favorite from 120 days ago
+    { trackId: "old1", artistId: "aOld", artist: "OldFav", outcome: "like", at: now - 120 * day },
+    { trackId: "old2", artistId: "aOld", artist: "OldFav", outcome: "complete", at: now - 115 * day }
+  ];
+  // Overplayed artist (15 plays in last 10 days) vs fresh-feeling favorite (same score via likes, 0 recent plays)
+  for (let i = 0; i < 15; i++) {
+    history.push({ trackId: `fat${i}`, artistId: "aFat", artist: "Fatigued", outcome: "complete", at: now - (i % 10 + 1) * day });
+  }
+  for (let i = 0; i < 10; i++) {
+    history.push({ trackId: `fr${i}`, artistId: "aFresh", artist: "Fresh", outcome: "like", at: now - (20 + i) * day });
+  }
+  const profile = engine.buildProfile(history, now);
+  assert.ok(profile.artists.get("aOld").score > 0.5, "120-day favorite should keep positive long-term affinity");
+  assert.equal(profile.artists.get("aFat").recentPlays, 15);
+  assert.equal(profile.artists.get("aFresh").recentPlays, 0);
+
+  const ranked = engine.rankCandidates([
+    { id: "c1", artistId: "aFat", artist: "Fatigued", title: "New1", baseScore: 1 },
+    { id: "c2", artistId: "aFresh", artist: "Fresh", title: "New2", baseScore: 1 }
+  ], { profile, discovery: 0.5, now, rnd: () => 0.5 });
+  assert.equal(ranked[0].artistId, "aFresh", "fatigued artist should rank below equally strong non-fatigued artist");
+});
+
+test("Flow+ time-of-day context boosts artists matching the current time bucket", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const history = [];
+  // 8 morning weekday plays for MorningArt, 8 night weekday plays for NightArt
+  for (let d = 1; d <= 8; d++) {
+    const morningTs = new Date(2026, 4, 4, 8, 0, 0).getTime() - d * 7 * 86400000; // Mondays 08:00
+    const nightTs = new Date(2026, 4, 4, 23, 30, 0).getTime() - d * 7 * 86400000; // Mondays 23:30
+    history.push({ trackId: `m${d}`, artistId: "aMorn", artist: "MorningArt", outcome: "complete", at: morningTs });
+    history.push({ trackId: `n${d}`, artistId: "aNight", artist: "NightArt", outcome: "complete", at: nightTs });
+  }
+  const morningNow = new Date(2026, 4, 11, 8, 15, 0).getTime(); // Monday 08:15
+  const nightNow = new Date(2026, 4, 11, 23, 45, 0).getTime(); // Monday 23:45
+  const profile = engine.buildProfile(history, nightNow);
+
+  const cands = [
+    { id: "candM", artistId: "aMorn", artist: "MorningArt", title: "Sun", baseScore: 1 },
+    { id: "candN", artistId: "aNight", artist: "NightArt", title: "Moon", baseScore: 1 }
+  ];
+  const morningRank = engine.rankCandidates(cands, { profile, discovery: 0.35, now: morningNow, rnd: () => 0.5 });
+  const nightRank = engine.rankCandidates(cands, { profile, discovery: 0.35, now: nightNow, rnd: () => 0.5 });
+  assert.equal(morningRank[0].artistId, "aMorn");
+  assert.equal(nightRank[0].artistId, "aNight");
+});
+
+test("Flow+ online SGD model learns feature preferences after minEvents and updates on feedback", () => {
+  const { cd, reco, ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  let model = engine.createOnlineModel();
+  const novelFeat = { artist: 0, novelty: 1, context: 0, fatigue: 0, played: 0, favorite: 0, pop: 0.3 };
+  const famFeat = { artist: 0.8, novelty: 0, context: 0, fatigue: 0.5, played: 0.7, favorite: 1, pop: 0.6 };
+
+  // Below minEvents (20) -> onlineScore is strictly 0
+  for (let i = 0; i < 10; i++) model = engine.learnOnline(model, novelFeat, 1);
+  assert.equal(engine.onlineScore(novelFeat, model), 0);
+
+  // Reach 30 events: user consistently likes novel tracks and skips familiar ones
+  for (let i = 0; i < 10; i++) {
+    model = engine.learnOnline(model, novelFeat, 1);
+    model = engine.learnOnline(model, famFeat, 0);
+  }
+  assert.ok(model.w.novelty > 0.1, `expected positive novelty weight, got ${model.w.novelty}`);
+  assert.ok(engine.onlineScore(novelFeat, model) > engine.onlineScore(famFeat, model));
+
+  // Wiring: _recordSessionFeedback learns once per track in _lastMix.tracks and persists setting
+  const ranked = engine.rankCandidates([
+    { id: "t1", artistId: "a1", artist: "Art", title: "Song", baseScore: 1 }
+  ], { profile: engine.buildProfile([]), rnd: () => 0.5 });
+  reco._lastMix = { kind: "foryou", tracks: ranked };
+  reco._recordSessionFeedback("like", { id: "t1", artistId: "a1", artist: "Art" });
+  const saved1 = cd.getSetting("reco:onlineModel", null);
+  assert.equal(saved1?.n, 1);
+  // Second feedback on the same mix track does not double-count
+  reco._recordSessionFeedback("complete", { id: "t1", artistId: "a1", artist: "Art" });
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 1);
+});
+
+test("Flow+ source convergence boosts artists recommended by multiple independent seeds", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const profile = engine.buildProfile([]);
+  const ranked = engine.rankCandidates([
+    { id: "s1", artistId: "aSingle", artist: "Single", title: "T1", reason: "Из радио Seed 1", baseScore: 1 },
+    { id: "m1", artistId: "aMulti", artist: "Multi", title: "T2", reason: "Из радио Seed 1", baseScore: 1 },
+    { id: "m2", artistId: "aMulti", artist: "Multi", title: "T3", reason: "Похоже на Seed 2", baseScore: 1 },
+    { id: "m3", artistId: "aMulti", artist: "Multi", title: "T4", reason: "Из радио Seed 3", baseScore: 1 }
+  ], { profile, discovery: 0.5, rnd: () => 0.5 });
+  assert.equal(ranked[0].artistId, "aMulti");
+});
+
+test("Flow+ shake reports success only after play, never leaks shakeBoost and preserves seedArtist", async () => {
+  const { cd, reco } = mixRuntime();
+  const toasts = [];
+  cd.toast = (msg) => toasts.push(msg);
+
+  // 1. Empty profile without current song -> must not report "волна встряхнута" or leak shakeBoost
+  cd.dz.state = () => ({ song: null, playing: false });
+  await reco.adjustWave("shake");
+  assert.ok(!toasts.some(t => t.includes("встряхнута")), `unexpected success toast: ${toasts}`);
+  assert.equal(reco._lastMix, null);
+  assert.equal(reco._session?.shakeBoost, undefined);
+
+  // 2. Active seed mix (artist 11) while player is on artist 22 -> preserves seedArtist 11 and clears pivotAvoidCluster
+  const urls = [];
+  toasts.length = 0;
+  cd.dz.state = () => ({ song: { id: "5", artistId: "22", artist: "Other" }, playing: true });
+  cd.dz.play = () => true;
+  cd.net.json = async (url) => {
+    urls.push(url);
+    return { data: [{ id: 101, title: "Hit", artist: { id: 11, name: "Seed" } }] };
+  };
+  reco._lastKind = "seed";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "11", name: "Seed" }, tracks: [{ id: "1", artistId: "22" }] };
+  await reco.adjustWave("shake");
+  assert.ok(urls.some(u => u.includes("/artist/11/")), `expected artist 11, got ${urls}`);
+  assert.ok(!urls.some(u => u.includes("/artist/22/")), `unexpected artist 22 in ${urls}`);
+  assert.equal(reco._session?.pivotAvoidCluster, null);
+  assert.ok(toasts.some(t => t.includes("встряхнута")), `expected success toast after play, got ${toasts}`);
+});
+
+test("Flow+ shake preserves 100% discovery setting without clamping down to 90%", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const now = 1700000000000;
+  const history = [];
+  const candidates = [];
+  for (let i = 1; i <= 60; i++) {
+    candidates.push({ id: String(i), artistId: `a${i}`, artist: `Art ${i}`, title: `Song ${i}`, baseScore: 1 });
+    if (i > 30) {
+      history.push({ trackId: String(i), artistId: `a${i}`, artist: `Art ${i}`, outcome: "like", at: now - 10 * 86400000 });
+    }
+  }
+  const profile = engine.buildProfile(history, now);
+  const ranked = engine.rankCandidates(candidates, {
+    profile, limit: 30, artistLimit: 2, discovery: 1, balanceDiscovery: true, shake: true, now, rnd: () => 0.5
+  });
+  const metrics = engine.evaluateMixMetrics(ranked, profile);
+  assert.equal(metrics.discoveryRatio, 1, `expected 100% discovery to be preserved, got ${metrics.discoveryRatio}`);
+});
+
+test("undoing a dislike rolls back onlineModel and preserves subsequent reactions", () => {
+  const { cd, reco, ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const ranked = engine.rankCandidates([
+    { id: "101", artistId: "a1", artist: "Art 1", title: "T1", baseScore: 1 },
+    { id: "102", artistId: "a2", artist: "Art 2", title: "T2", baseScore: 1 }
+  ], { profile: engine.buildProfile([]), rnd: () => 0.5 });
+  reco._lastMix = { kind: "foryou", tracks: ranked };
+  reco._syncExclusion = async () => true;
+
+  // Single dislike then undo -> onlineModel returns to null
+  reco.dislikeTrack({ id: "101", artistId: "a1", artist: "Art 1", title: "T1" }, { skip: false, silent: true });
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 1);
+  reco._undoBlock("101", true);
+  assert.equal(cd.getSetting("reco:onlineModel", null), null);
+
+  // Dislike 101, then like 102, then undo 101 -> model keeps only 102's positive step
+  reco.dislikeTrack({ id: "101", artistId: "a1", artist: "Art 1", title: "T1" }, { skip: false, silent: true });
+  reco._recordSessionFeedback("like", { id: "102", artistId: "a2", artist: "Art 2" });
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 2);
+  reco._undoBlock("101", true);
+  const after = cd.getSetting("reco:onlineModel", null);
+  assert.equal(after?.n, 1);
+  assert.ok(after.bias > 0, `expected positive bias from remaining like, got ${after.bias}`);
+});
+
+test("online learning avoids double-counting across shake, preserves skips on dislike undo, and rolls back artist unblock", () => {
+  const { cd, reco, ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const ranked = engine.rankCandidates([
+    { id: "101", artistId: "22", artist: "Art 22", title: "T1", baseScore: 1 },
+    { id: "102", artistId: "33", artist: "Art 33", title: "T2", baseScore: 1 }
+  ], { profile: engine.buildProfile([]), rnd: () => 0.5 });
+  reco._lastMix = { kind: "foryou", at: 1000, tracks: ranked };
+  reco._syncExclusion = async () => true;
+
+  // 1. Like during listen, shake updates _lastMix, then complete finalizes same listen -> counted once
+  reco._activeTrack = { id: "101", artistId: "22", startedAt: 5000 };
+  reco._recordSessionFeedback("like", { id: "101", artistId: "22" });
+  reco._lastMix = { kind: "foryou", at: 2000, tracks: [ranked[1]] };
+  reco._recordSessionFeedback("complete", { id: "101", artistId: "22", startedAt: 5000 });
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 1);
+
+  // 2. Skip 102, then dislike 102, then undo dislike -> skip step is NOT erased
+  cd.setSetting("reco:onlineModel", null);
+  reco._onlineHistory = [];
+  reco._onlineLearnedIds = new Set();
+  reco._activeTrack = { id: "102", artistId: "33", startedAt: 6000 };
+  reco._recordSessionFeedback("skip", { id: "102", artistId: "33", startedAt: 6000 });
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 1);
+  reco.dislikeTrack({ id: "102", artistId: "33", artist: "Art 33", title: "T2" }, { skip: false, silent: true });
+  reco._undoBlock("102", true);
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 1);
+
+  // 3. Dislike artist 22 from track 101, then unblock artist 22 -> rolls back dislike_artist step
+  cd.setSetting("reco:onlineModel", null);
+  reco._onlineHistory = [];
+  reco._onlineLearnedIds = new Set();
+  reco._activeTrack = null;
+  reco._lastMix = { kind: "foryou", at: 3000, tracks: ranked };
+  reco.dislikeArtist({ id: "101", artistId: "22", artist: "Art 22" }, { skip: false, silent: true });
+  assert.equal(cd.getSetting("reco:onlineModel", null)?.n, 1);
+  reco._unblockArtist("22", true);
+  assert.equal(cd.getSetting("reco:onlineModel", null), null);
+});
+
+test("evaluateRankingQuality computes Recall@K and NDCG@K accurately", () => {
+  const { ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  const perfect = engine.evaluateRankingQuality(["a", "b", "c", "d"], new Set(["a", "b"]), 4);
+  assert.equal(perfect.recallAtK, 1);
+  assert.equal(perfect.ndcgAtK, 1);
+
+  const partial = engine.evaluateRankingQuality([{ id: "x" }, { id: "a" }, { id: "y" }, { id: "b" }], ["a", "b", "z"], 4);
+  assert.equal(partial.hits, 2);
+  assert.ok(Math.abs(partial.recallAtK - 2 / 3) < 1e-9);
+  assert.ok(partial.ndcgAtK > 0.4 && partial.ndcgAtK < 0.7);
 });
 
 test("pausing Flow+ stops follow-up artist and playlist requests", async () => {
@@ -1408,4 +1678,74 @@ test("pausing Flow+ stops follow-up artist and playlist requests", async () => {
   gate.resolve();
   await play;
   assert.equal(urls.length, 2);
+});
+
+test("wave replacement (shake and regenerate) avoids false skips, keeps earned completes, and decays session positives", async () => {
+  const { cd, reco, rows, ctx } = mixRuntime();
+  const engine = ctx.window.CleanDeezerRecoEngine;
+  cd.dz.state = () => ({ song: { id: "10", artistId: "11", artist: "Seed" }, playing: true });
+  cd.net.json = async () => ({ data: [{ id: 201, title: "Next", artist: { id: 22, name: "Other" } }] });
+  reco._lastKind = "seed";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "11", name: "Seed" }, tracks: [{ id: "10", artistId: "11" }] };
+
+  const makeActive = (id, playedSec) => ({
+    id, artistId: "11", artist: "Seed", title: `Song ${id}`, duration: 180,
+    playedSec, wasPlaying: true, startedAt: Date.now() - playedSec * 1000, playStartedAt: Date.now() - playedSec * 1000, playedMs: playedSec * 1000
+  });
+
+  // 1. Shake at 1s (fast skip window) and 5s -> neutral, no skip, no negative learning
+  cd.dz.play = () => true;
+  reco._activeTrack = makeActive("t1", 1);
+  await reco.adjustWave("shake", { silent: true });
+  reco._activeTrack = makeActive("t2", 5);
+  await reco.adjustWave("shake", { silent: true });
+  // 2. Shake at 60s -> neutral, no partial/skip recorded
+  reco._activeTrack = makeActive("t3", 60);
+  await reco.adjustWave("shake", { silent: true });
+  assert.equal(rows.length, 0);
+  assert.equal(reco._session.skippedArtists.size, 0);
+  assert.equal(cd.getSetting("reco:onlineModel", null), null);
+
+  // 3. Shake at 160s -> earned complete is preserved without restoring vibeAnchor or positiveScale
+  reco._activeTrack = makeActive("t4", 160);
+  const scaleBefore = reco._session.positiveScale;
+  await reco.adjustWave("shake", { silent: true });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].trackId, "t4");
+  assert.equal(rows[0].outcome, "complete");
+  assert.equal(reco._session.completedArtists.has("11"), true);
+  assert.equal(reco._session.vibeAnchor, null);
+  assert.ok(reco._session.positiveScale <= scaleBefore);
+
+  // 4. Synchronous track switch inside CD.dz.play during non-shake regenerate (change_style / replace) also avoids false skip
+  cd.dz.play = () => {
+    reco._flushActive("switch");
+    return true;
+  };
+  reco._activeTrack = makeActive("t5", 5);
+  await reco.generateMix("seed", { seedArtist: { id: "11", name: "Seed" }, silent: true });
+  assert.equal(rows.length, 1);
+  assert.equal(reco._session.skippedArtists.size, 0);
+
+  // 5. Session positive preferences are damped rather than cleared, and recover on new like
+  const s = reco._resetSessionState();
+  reco._recordSessionFeedback("like", { id: "300", artistId: "A1", artist: "Art1" });
+  const profile = engine.buildProfile([]);
+  const cands = [
+    { id: "c1", artistId: "A1", artist: "Art1", title: "T1", baseScore: 1 },
+    { id: "c2", artistId: "A2", artist: "Art2", title: "T2", baseScore: 1.5 }
+  ];
+  // Before shake: liked artist A1 (1 + 0.85 = 1.85) beats A2 (1.5)
+  let ranked = engine.rankCandidates(cands, { profile, session: s, discovery: 0.35, rnd: () => 0.5 });
+  assert.equal(ranked[0].artistId, "A1");
+
+  reco.adjustWave("shake", { regenerate: false, silent: true });
+  assert.equal(s.likedArtists.has("A1"), true);
+  assert.ok(s.positiveScale < 0.5 && s.positiveScale > 0);
+  // After shake: damped bonus (1 + 0.85 * 0.35 = 1.2975) yields to A2 (1.5), while still remembering A1
+  ranked = engine.rankCandidates(cands, { profile, session: s, discovery: 0.35, rnd: () => 0.5 });
+  assert.equal(ranked[0].artistId, "A2");
+
+  reco._recordSessionFeedback("like", { id: "301", artistId: "A3", artist: "Art3" });
+  assert.equal(s.positiveScale, 1);
 });

@@ -418,6 +418,103 @@ test("sleep duration timer completes cleanly when queue ends", () => {
   mod.teardown(cd);
 });
 
+test("hide-promos unmarks reused toast nodes on text change and when disabled", () => {
+  const { cd, ctx, mod } = runtime("hide-promos");
+  const hp = mod("hide-promos");
+  cd.addStyle = () => {};
+  cd.removeStyle = () => {};
+
+  const toast = {
+    nodeType: 1,
+    tagName: "DIV",
+    id: "",
+    textContent: "Added to queue",
+    dataset: {},
+    attrs: new Map([["role", "status"]]),
+    style: { setProperty() { assert.fail("should hide via data attribute CSS, not inline style"); } },
+    children: [],
+    parentElement: null,
+    getAttribute(k) { return this.attrs.get(k) ?? null; },
+    setAttribute(k, v) { this.attrs.set(k, String(v)); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    matches(sel) { return sel.includes('[role="status"]') || (sel.includes('data-cd-hidden-toast') && this.dataset.cdHiddenToast === "1"); },
+    closest(sel) { return sel.includes('data-cd-hidden-toast') && this.dataset.cdHiddenToast === "1" ? this : null; },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  ctx.document.body = { nodeType: 1, children: [toast] };
+  ctx.document.querySelectorAll = (sel) => {
+    if (sel.includes('data-cd-hidden-toast') && toast.dataset.cdHiddenToast === "1") return [toast];
+    return [];
+  };
+
+  const observers = [];
+  ctx.MutationObserver = class MockMutationObserver {
+    constructor(cb) { this.cb = cb; this.disconnected = false; this.opts = null; observers.push(this); }
+    observe(target, opts) { this.target = target; this.opts = opts; }
+    disconnect() { this.disconnected = true; }
+  };
+
+  cd._startModule(hp);
+  assert.equal(toast.dataset.cdHiddenToast, "1");
+  assert.equal(observers.length, 1);
+  assert.equal(observers[0].opts.characterData, true);
+
+  // In-place Text.data mutation caught by local MutationObserver -> unmarks & disconnects
+  toast.textContent = "Playback error";
+  observers[0].cb([]);
+  assert.equal(toast.dataset.cdHiddenToast, undefined);
+  assert.equal(observers[0].disconnected, true);
+
+  // Hide again, then turn off setting -> must restore and disconnect
+  toast.textContent = "Added to queue";
+  cd.emit("dom:changes", [{ target: toast, addedNodes: [] }]);
+  assert.equal(toast.dataset.cdHiddenToast, "1");
+  cd.setSetting("hide-promos:hideQueueToast", false);
+  cd.emit("setting:hide-promos:hideQueueToast", false);
+  assert.equal(toast.dataset.cdHiddenToast, undefined);
+  assert.equal(observers.at(-1).disconnected, true);
+
+  // Re-enable, hide toast, then remove node from DOM without changing text -> observer disconnects and Map cleans up
+  cd.setSetting("hide-promos:hideQueueToast", true);
+  toast.isConnected = true;
+  cd.emit("dom:changes", [{ target: toast, addedNodes: [] }]);
+  assert.equal(hp._toastObservers.size, 1);
+  toast.isConnected = false;
+  cd.emit("dom:changes", [{ target: ctx.document.body, addedNodes: [], removedNodes: [toast] }]);
+  assert.equal(hp._toastObservers.size, 0);
+  assert.equal(observers.at(-1).disconnected, true);
+
+  cd._stopModule(hp);
+});
+
+test("scope.guard catches async rejections and scope.timeout cleans up after firing", async () => {
+  const { cd } = runtime();
+  cd.log = () => {};
+  const scope = cd.createScope("test-mod");
+
+  const asyncHandler = scope.guard("async-op", async () => {
+    throw new Error("boom");
+  });
+  await asyncHandler();
+  assert.equal(cd._moduleHealth.get("test-mod")?.errors, 1);
+  assert.equal(cd._moduleHealth.get("test-mod")?.lastError?.context, "async-op");
+
+  let fired = 0;
+  const cancels = [];
+  for (let i = 0; i < 20; i++) {
+    cancels.push(scope.timeout(() => { fired++; }, 5));
+  }
+  assert.equal(scope.size, 20);
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(fired, 20);
+  assert.equal(scope.size, 0);
+  // Idempotent manual cancel after firing
+  cancels.forEach(fn => fn());
+  assert.equal(scope.size, 0);
+  scope.dispose();
+});
+
 test("home section sorting pins chosen blocks first and preserves custom order", () => {
   const { cd, ctx } = runtime("visuals");
   const mod = cd.modules.get("visuals");

@@ -13,6 +13,7 @@
     "update": "node mod/patcher.mjs update",
     "locale": "node ru-locale/locale.mjs",
     "rpc": "node discord-rpc/start.mjs",
+    "reco:eval": "node scripts/reco-eval.mjs",
     "test": "node --test"
   }
 }

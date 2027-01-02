@@ -802,3 +802,194 @@ test("syncTheme toggles body.cd-light-theme and Flow styles include light-theme 
   assert.match(css, /body\.cd-light-theme \.cd-flow-modal/);
   void syncTheme;
 });
+
+test("Flow+ customize auto-apply respects pause, preserves seedArtist and toggles inert on tabs", () => {
+  const { cd, flow, reco, ctx } = mixRuntime();
+  const timers = [];
+  ctx.setTimeout = (fn) => { const id = timers.push(fn); return id; };
+  ctx.clearTimeout = (id) => { timers[id - 1] = null; };
+  ctx.window.addEventListener = ctx.window.removeEventListener = () => {};
+
+  const makeEl = (attrs = {}) => {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      dataset: { ...(attrs.dataset || {}) },
+      style: { setProperty() {} },
+      value: attrs.value ?? "",
+      checked: Boolean(attrs.checked),
+      inert: Boolean(attrs.inert),
+      attributes: new Map(attrs.inert ? [["inert", ""]] : []),
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); },
+        toggle(c, on) { const next = on === undefined ? !classes.has(c) : Boolean(on); if (next) classes.add(c); else classes.delete(c); return next; }
+      },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      removeAttribute(k) { this.attributes.delete(k); },
+      addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+      fire(ev, payload = {}) { for (const fn of listeners.get(ev) || []) fn({ target: el, preventDefault() {}, ...payload }); },
+      remove() {}
+    };
+    return el;
+  };
+
+  const discSlider = makeEl({ value: "35" });
+  const discOutput = makeEl();
+  const artistSlider = makeEl({ value: "1" });
+  const artistOutput = makeEl();
+  const infSwitch = makeEl({ checked: true });
+  const tabsEl = makeEl();
+  const tabTrack = makeEl();
+  const modalBody = makeEl();
+  const tabFilters = makeEl({ dataset: { tab: "filters" } });
+  const tabParams = makeEl({ dataset: { tab: "params" } });
+  const paneFilters = makeEl({ dataset: { pane: "filters" } });
+  paneFilters.classList.add("active");
+  const paneParams = makeEl({ dataset: { pane: "params" }, inert: true });
+  const byId = {
+    "#cd-flow-modal-tabs": tabsEl,
+    "#cd-flow-tab-track": tabTrack,
+    "#cd-flow-modal-body": modalBody,
+    "#cd-flow-discovery": discSlider,
+    'output[for="cd-flow-discovery"]': discOutput,
+    "#cd-flow-artist-limit": artistSlider,
+    'output[for="cd-flow-artist-limit"]': artistOutput,
+    "#cd-flow-infinite": infSwitch,
+    "#cd-flow-reset-btn": makeEl(),
+    "#cd-flow-close-btn": makeEl()
+  };
+  const backdrop = Object.assign(makeEl(), {
+    querySelector: (sel) => byId[sel] || null,
+    querySelectorAll: (sel) => {
+      if (sel === ".cd-flow-modal-tab") return [tabFilters, tabParams];
+      if (sel === ".cd-flow-tab-pane") return [paneFilters, paneParams];
+      return [];
+    }
+  });
+  ctx.document.createElement = () => backdrop;
+  ctx.document.body = { appendChild() {} };
+
+  const refreshCalls = [];
+  reco._lastKind = "seed";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "11", name: "Seed" }, tracks: [] };
+  reco.refreshActiveMix = (opts) => { refreshCalls.push(opts); return Promise.resolve([]); };
+  cd.dz.raw = () => ({ control: { pause: () => true } });
+  cd.dz.beginPlayback();
+
+  flow.setMode("flow_plus");
+  flow._openCustomize();
+
+  // Tab switch toggles inert between panes
+  tabParams.fire("click");
+  assert.equal(paneFilters.inert, true);
+  assert.equal(paneParams.inert, false);
+  tabFilters.fire("click");
+  assert.equal(paneFilters.inert, false);
+  assert.equal(paneParams.inert, true);
+
+  // Changing discovery then pausing cancels both timer and close flush, while persisting setting
+  discSlider.value = "70";
+  discSlider.fire("change");
+  assert.equal(cd.getSetting("reco:discovery"), 70);
+  assert.equal(cd.dz.pause(), true);
+  for (const fn of timers.splice(0)) fn?.();
+  flow._closeCustomize(true);
+  assert.equal(refreshCalls.length, 0);
+
+  // Without pause, auto-apply delegates to refreshActiveMix (preserving seedArtist)
+  flow._openCustomize();
+  discSlider.value = "55";
+  discSlider.fire("change");
+  for (const fn of timers.splice(0)) fn?.();
+  assert.equal(refreshCalls.length, 1);
+  flow._closeCustomize(false);
+});
+
+test("Flow+ customize button follows filter hierarchy, shows shake state, and clear button resets only filters", () => {
+  const { cd, flow, reco } = mixRuntime();
+  flow.setMode("flow_plus");
+  const snap = () => JSON.parse(JSON.stringify(flow._resolveCfgButtonState()));
+
+  // Hierarchy: activity > character > mood > language > shake
+  reco.setFlowFilters({ activity: "wakeup", character: "unfamiliar", mood: "energetic", language: "ru" });
+  assert.deepEqual(snap(), {
+    active: true,
+    label: "Просыпаюсь",
+    extraParts: ["Незнакомое", "Бодрое", "Русский"]
+  });
+
+  reco.setFlowFilters({ activity: null, character: "unfamiliar", mood: null, language: null });
+  assert.deepEqual(snap(), {
+    active: true,
+    label: "Незнакомое",
+    extraParts: []
+  });
+
+  reco.setFlowFilters({ activity: null, character: null, mood: "energetic", language: "ru" });
+  assert.deepEqual(snap(), {
+    active: true,
+    label: "Бодрое",
+    extraParts: ["Русский"]
+  });
+
+  reco.setFlowFilters({ activity: null, character: null, mood: null, language: "ru" });
+  assert.deepEqual(snap(), {
+    active: true,
+    label: "Русский",
+    extraParts: []
+  });
+
+  // No filters + shake -> shows shake label
+  reco.setFlowFilters({ activity: null, character: null, mood: null, language: null });
+  assert.equal(snap().active, false);
+  assert.equal(snap().label, "Настроить");
+
+  flow._shaken = true;
+  assert.deepEqual(snap(), {
+    active: true,
+    label: "Свежий поток",
+    extraParts: []
+  });
+
+  // Clear button resets filters & shake state, but preserves permanent parameters
+  cd.setSetting("reco:discovery", 72);
+  cd.setSetting("reco:infiniteWave", false);
+  reco.setFlowFilters({ activity: "work", character: "popular", mood: null, language: null });
+  flow._shaken = true;
+  const refreshed = [];
+  reco._flowPlusActive = true;
+  reco.refreshActiveMix = (opts) => { refreshed.push(opts); return Promise.resolve([]); };
+
+  flow._clearHeroFilters();
+  assert.equal(flow._shaken, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(reco.getFlowFilters())), { activity: null, character: null, mood: null, language: null });
+  assert.equal(cd.getSetting("reco:discovery"), 72);
+  assert.equal(cd.getSetting("reco:infiniteWave"), false);
+  assert.equal(refreshed.length, 1);
+  // Active artist seed mix shows artist name on the button, and clear resets back to "foryou"
+  reco._flowPlusActive = true;
+  reco._lastKind = "seed";
+  reco._lastMix = { kind: "seed", seedArtist: { id: "77", name: "PureSnow" }, tracks: [] };
+  assert.deepEqual(snap(), {
+    active: true,
+    label: "PureSnow",
+    extraParts: []
+  });
+  const genCalls = [];
+  reco.generateMix = (kind, opts) => {
+    genCalls.push({ kind, opts });
+    reco._lastKind = kind;
+    reco._lastMix = { kind, seedArtist: null, tracks: [] };
+    return Promise.resolve([]);
+  };
+  flow._clearHeroFilters();
+  assert.equal(genCalls.length, 1);
+  assert.equal(genCalls[0].kind, "foryou");
+  assert.deepEqual(snap(), {
+    active: false,
+    label: "Настроить",
+    extraParts: []
+  });
+});

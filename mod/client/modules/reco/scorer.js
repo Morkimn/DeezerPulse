@@ -58,8 +58,7 @@
           lastArtistPos.set(aid, i);
         }
         const profTrack = profile?.tracks?.get?.(tid);
-        const isKnown = Boolean(profTrack && (profTrack.plays > 0 || profTrack.likes > 0));
-        if (!isKnown) discoveryCount++;
+        if (!profTrack) discoveryCount++;
         if (profTrack && profTrack.skips > 0 && profTrack.likes === 0) skippedOverlap++;
       }
 
@@ -76,8 +75,48 @@
       };
     }
 
+    /**
+     * Offline IR ranking metrics: Recall@K and NDCG@K against a set of relevant track IDs.
+     * @param {Array<string | { id?: string }>} ranked
+     * @param {Set<string> | Array<string>} relevant
+     * @param {number} [k=50]
+     */
+    function evaluateRankingQuality(ranked, relevant, k = 50) {
+      const relSet = new Set(Array.from(relevant || [], (id) => String(id)));
+      const top = (Array.isArray(ranked) ? ranked : []).slice(0, Math.max(1, Number(k) || 50));
+      const relCount = relSet.size;
+      if (!relCount || !top.length) {
+        return { k: top.length, hits: 0, relevantCount: relCount, recallAtK: 0, ndcgAtK: 0 };
+      }
+      let hits = 0;
+      let dcg = 0;
+      const seen = new Set();
+      for (let i = 0; i < top.length; i++) {
+        const id = String(typeof top[i] === "object" ? top[i]?.id || "" : top[i] || "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        if (relSet.has(id)) {
+          hits++;
+          dcg += 1 / Math.log2(i + 2);
+        }
+      }
+      const idealHits = Math.min(relCount, top.length);
+      let idcg = 0;
+      for (let i = 0; i < idealHits; i++) {
+        idcg += 1 / Math.log2(i + 2);
+      }
+      return {
+        k: top.length,
+        hits,
+        relevantCount: relCount,
+        recallAtK: hits / relCount,
+        ndcgAtK: idcg > 0 ? dcg / idcg : 0
+      };
+    }
+
     Object.assign(RecoEngine, {
       createRng,
-      evaluateMixMetrics
+      evaluateMixMetrics,
+      evaluateRankingQuality
     });
   })();
