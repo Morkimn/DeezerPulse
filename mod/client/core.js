@@ -48,7 +48,7 @@
   }
 
   const CD = (window.CleanDeezer = {
-    version: window.__CLEAN_DEEZER_VERSION__ || "2.10.0",
+    version: window.__CLEAN_DEEZER_VERSION__ || "2.11.0",
     revision: window.__CLEAN_DEEZER_REVISION__ || "",
 
     volume: {

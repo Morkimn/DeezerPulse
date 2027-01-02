@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.11.0
+
+### Added
+
+- Flow+ "Shake" action (`adjustWave("shake")` / `reset_shake`) with neutral long-term profile handling: protects the current track from false `skip` penalties and negative online learning across all programmatic wave replacements (`shake`, `change_style`, `more_favorites`, filter updates) while preserving earned `complete` listens.
+- Hierarchical active-state chip on the Flow / Flow+ **Customize** button (Artist mix → Activity → Character → Mood → Language → Shake) with smooth compact animation and a slide-out clear (`×`) button that resets only filters/wave direction without touching permanent Parameters.
+- Interactive **Mixes for you** artist cards synchronized with Flow+ Play/Pause state (active border highlight, live `❚❚`/`▶` toggle, artist name shown in the Customize chip, and one-click pause/resume on the active card).
+- Offline recommendation evaluation script (`scripts/reco-eval.mjs`, `npm run reco:eval`) with Recall@K and NDCG@K metrics (`evaluateRankingQuality`).
+
+### Changed
+
+- Unified the top-right Flow+ hero actions into a glass capsule matching the left `Flow | Flow+` segmented switcher in both dark and light themes, with a compact-on-active Shake button and hover-expanding playlist export / open controls.
+- Replaced hard clearing of session positive artists on `shake` / `change_style` with smooth session positive damping (`positiveScale`) that recovers on new likes and completions.
+- Strengthened Flow+ Activity and Mood filters with a larger tagged playlist candidate pool, stronger tag weights (`+2.2` / `-1.4` soft penalty for untagged tracks when tagged candidates exist), and disabled `balanceDiscovery` override when an Activity or Mood filter is active.
+
+### Fixed
+
+- Hardened Deezer "Next track / Open" queue toast hiding (`hide-promos.js`) with deeper action-button ancestor traversal, broader text matching, `[data-state="open"]` scanning, and a debounced post-mutation sweep.
+- Cancelling a Shake via the hero clear (`×`) button now resets `clusterOffset`, `positiveScale`, and `pivotAvoidCluster`, regenerates the normal Flow+ wave, and shows confirmation feedback.
+
 ## 2.10.0
 
 ### Added
