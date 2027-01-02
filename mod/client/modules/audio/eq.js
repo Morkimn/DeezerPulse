@@ -105,7 +105,11 @@
             const next = AudioMath.sanitizeEqGains(miniRanges.map((r) => Number(r.value)));
             CD.setSetting("audio:eqGains", next);
             CD.setSetting("audio:eqPreset", "custom");
-            ext.querySelector("#cd-pop-eq-preset").value = "custom";
+            const pSel = ext.querySelector("#cd-pop-eq-preset");
+            if (pSel) {
+              pSel.value = "custom";
+              pSel.dispatchEvent(new Event("cd:sync"));
+            }
             this._syncEq();
           });
           rng.addEventListener("dblclick", () => {
@@ -169,6 +173,8 @@
         });
 
         container.appendChild(ext);
+        const presetSel = ext.querySelector("#cd-pop-eq-preset");
+        if (presetSel && CD.enhanceSelect) CD.enhanceSelect(presetSel, { flex: true, compact: true });
         reposition();
       },
 

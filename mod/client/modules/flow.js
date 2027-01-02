@@ -12,6 +12,7 @@
     _domOff: null,
     _stateOff: null,
     _trackOff: null,
+    _playOff: null,
     _mixOff: null,
     _busyOff: null,
     _filterOff: null,
@@ -21,6 +22,7 @@
     _onDocClick: null,
     _bootTimers: null,
     _autoOpened: false,
+    _optimisticState: null,
 
     setup(CD) {
       this._CD = CD;
@@ -37,10 +39,14 @@
       }, true);
       this._trackOff = CD.on("player:track", () => {
         if (this._isOpen) {
+          this._optimisticState = null;
           this._syncDynamicUi();
           this._renderQueue();
           this._refreshLowerBlocks();
         }
+      });
+      this._playOff = CD.on("player:playing", () => {
+        if (this._isOpen) this._syncDynamicUi();
       });
       this._mixOff = CD.on("reco:mix-updated", () => {
         if (this._isOpen) this._renderQueue();
@@ -100,13 +106,14 @@
     teardown(CD) {
       this._nativeRequest = null;
       this._stopVisualizer?.();
-      this._closeCustomize?.();
+      this._closeCustomize?.(false);
       this.close();
       (this._bootTimers || []).forEach((t) => clearTimeout(t));
       this._bootTimers = null;
       this._domOff?.();
       this._stateOff?.();
       this._trackOff?.();
+      this._playOff?.();
       this._mixOff?.();
       this._busyOff?.();
       this._filterOff?.();
@@ -115,7 +122,8 @@
       this._playlistSavedOff?.();
       if (this._onPopState) window.removeEventListener?.("popstate", this._onPopState);
       if (this._onDocClick) document.removeEventListener?.("click", this._onDocClick, true);
-      this._domOff = this._stateOff = this._trackOff = this._mixOff = this._busyOff = this._filterOff = this._syncOff = null;
+      this._domOff = this._stateOff = this._trackOff = this._playOff = this._mixOff = this._busyOff = this._filterOff = this._syncOff = null;
+      this._optimisticState = null;
       this._playlistSavingOff = this._playlistSavedOff = null;
       this._onPopState = this._onDocClick = null;
       this._sbResizeObs?.disconnect?.();
@@ -137,6 +145,7 @@
       const prev = this.getMode();
       this._CD?.setSetting("flow:mode", clean);
       if (prev !== clean) {
+        this._optimisticState = null;
         this._pulseVisualizer?.();
         const hero = this._pageEl?.querySelector?.("#cd-flow-hero");
         if (hero?.classList) {
@@ -512,7 +521,16 @@
             </div>
             <div class="cd-flow-hero-center">
               <button type="button" class="cd-flow-play-cta" id="cd-flow-play-cta">
-                <span class="cd-flow-play-icon" id="cd-flow-play-icon">▶</span>
+                <span class="cd-flow-play-icon" id="cd-flow-play-icon" data-state="play" aria-hidden="true">
+                  <svg class="cd-flow-ico cd-flow-ico-play" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M6.75 5.35a1.35 1.35 0 0 1 2.05-1.15l10.65 6.65a1.35 1.35 0 0 1 0 2.3L8.8 19.8a1.35 1.35 0 0 1-2.05-1.15V5.35z"/>
+                  </svg>
+                  <svg class="cd-flow-ico cd-flow-ico-pause" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="5.75" y="4.25" width="4.5" height="15.5" rx="1.5"/>
+                    <rect x="13.75" y="4.25" width="4.5" height="15.5" rx="1.5"/>
+                  </svg>
+                  <span class="cd-flow-ico cd-flow-ico-busy"><i></i><i></i><i></i></span>
+                </span>
                 <span class="cd-flow-play-title" id="cd-flow-play-title">Flow<span class="cd-flow-plus-badge">+</span></span>
               </button>
               <div class="cd-flow-subtitle" id="cd-flow-subtitle"></div>
@@ -525,6 +543,10 @@
                 <span>Настроить</span>
                 <span class="cd-flow-cfg-dot" id="cd-flow-cfg-dot"></span>
               </button>
+            </div>
+            <div class="cd-flow-busy-toast" id="cd-flow-busy-toast" role="status" aria-live="polite">
+              <span class="cd-flow-busy-spin" aria-hidden="true"></span>
+              <span>Собираем персональный поток…</span>
             </div>
           </section>
 
@@ -630,7 +652,15 @@
       const heroSaveLbl = page.querySelector("#cd-flow-hero-save-pl-lbl");
       const heroOpenBtn = page.querySelector("#cd-flow-hero-open-pl");
 
-      if (iconEl) iconEl.textContent = busy ? "…" : (isPlayingActive ? "⏸" : "▶");
+      if (iconEl) {
+        const realState = busy ? "busy" : (isPlayingActive ? "pause" : "play");
+        const opt = this._optimisticState;
+        if (opt && (realState === opt.state || Date.now() >= opt.until || busy)) {
+          this._optimisticState = null;
+        }
+        const nextState = this._optimisticState ? this._optimisticState.state : realState;
+        if (iconEl.dataset.state !== nextState) iconEl.dataset.state = nextState;
+      }
       if (heroSaveBtn) {
         const savingPl = Boolean(reco?._playlistSaveBusy);
         const savedPl = reco?.getExportedPlaylist?.() || null;
@@ -649,11 +679,9 @@
 
       const filterParts = this._formatActiveFilters();
       if (dotEl) dotEl.classList.toggle("show", filterParts.length > 0);
+      page.querySelector("#cd-flow-busy-toast")?.classList?.toggle("show", busy);
       if (subEl) {
-        if (busy) {
-          subEl.textContent = "Собираем персональный поток…";
-          subEl.style.display = "";
-        } else if (filterParts.length) {
+        if (filterParts.length) {
           subEl.textContent = filterParts.join(" · ");
           subEl.style.display = "";
         } else {

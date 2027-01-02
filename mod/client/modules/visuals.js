@@ -591,10 +591,9 @@
         "#cd-panel .cd-card {padding:" + padding + "px}",
         "#cd-panel {opacity:" + opacity / 100 + "}",
         ...(accent ? [
-          "#cd-panel {--cd-chart-accent:" + accent + "}",
+          "#cd-panel-backdrop, #cd-panel {--cd-accent:" + accent + ";--cd-accent-2:" + accent + ";--cd-chart-accent:" + accent + "}",
           "#cd-panel .cd-range {accent-color:" + accent + " !important}",
-          "#cd-panel .cd-switch input:checked + .cd-slider, #cd-panel .cd-bar-fill {background:" + accent + " !important;border-color:" + accent + " !important}",
-          "#cd-panel .cd-nav-item.active {box-shadow:inset 3px 0 " + accent + "}"
+          "#cd-panel .cd-switch input:checked + .cd-slider, #cd-panel .cd-bar-fill {background:" + accent + " !important;border-color:" + accent + " !important}"
         ] : [])
       ].join("\n"));
     },
@@ -881,14 +880,18 @@
           window.CleanDeezer.addStyle(
             "visuals-accent",
             `
-            .cd-switch input:checked + .cd-slider {
+            #cd-panel-backdrop {
+              --cd-accent: rgb(${r}, ${g}, ${b});
+              --cd-accent-2: rgb(${r}, ${g}, ${b});
+            }
+            #cd-panel-backdrop .cd-switch input:checked + .cd-slider {
               background: rgb(${r}, ${g}, ${b}) !important;
               border-color: rgb(${r}, ${g}, ${b}) !important;
             }
-            .cd-range {
+            #cd-panel-backdrop .cd-range {
               accent-color: rgb(${r}, ${g}, ${b}) !important;
             }
-            .cd-bar-fill.lead {
+            #cd-panel-backdrop .cd-bar-fill.lead {
               background: rgb(${r}, ${g}, ${b}) !important;
             }
             `

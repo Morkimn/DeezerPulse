@@ -1,0 +1,11 @@
+/* DeezerPulse Design System Tokens */
+:root {
+  --cd-accent: #a238ff;
+  --cd-accent-2: #9253ff;
+  --cd-accent-deezer: #b218c5;
+  --cd-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --cd-radius-modal: 22px;
+  --cd-radius-card: 18px;
+  --cd-radius-control: 12px;
+  --cd-radius-pill: 999px;
+}

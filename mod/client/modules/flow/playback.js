@@ -86,8 +86,10 @@
       return ids.slice(0, 30);
     },
 
-    async _startNativeFlow(explicitFilters = null) {
+    async _startNativeFlow(explicitFilters = null, opts = null) {
       const CD = this._CD;
+      const silent = Boolean(opts?.silent);
+      const notify = (msg) => { if (!silent) CD.toast(msg); };
       const reco = CD.modules.get("reco");
       if (!explicitFilters && this._isNativeFlowCurrent()) {
         CD.dz.togglePlay();
@@ -116,7 +118,7 @@
             const hay = `${btn.textContent || ""} ${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`.toLowerCase();
             if (hay.includes(targetLabel)) {
               btn.click();
-              CD.toast(`Flow: ${meta.label}`);
+              notify(`Flow: ${meta.label}`);
               return true;
             }
           }
@@ -131,7 +133,7 @@
               const radioRes = await reco._gwCall("radio.getUserRadio", { user_id: uid, config_id: nf.mood }, token).catch(() => null);
               if (!current()) return false;
               if (radioRes?.data?.length && this._playNativeUserRadio(uid, radioRes.data, nf.mood)) {
-                CD.toast(`Flow: ${meta?.label || "поток запущен"}`);
+                notify(`Flow: ${meta?.label || "поток запущен"}`);
                 return true;
               }
             }
@@ -158,7 +160,7 @@
           if (ids.length && CD.dz.play(ids, 0)) {
             this._nativeTracks = new Set(ids);
             this._nativePlayback = CD.dz.playbackSession;
-            CD.toast(`Flow: ${meta?.label || "поток запущен"}`);
+            notify(`Flow: ${meta?.label || "поток запущен"}`);
             return true;
           }
         } catch (err) {
@@ -177,7 +179,7 @@
       }
       if (nativeBtn && !nativeBtn.closest?.("#cd-flow-page, #cd-panel-backdrop, #cd-sidebar-flow-item")) {
         nativeBtn.click();
-        CD.toast("Запущен Deezer Flow");
+        notify("Запущен Deezer Flow");
         return true;
       }
 
@@ -190,7 +192,7 @@
             const radioRes = await reco._gwCall("radio.getUserRadio", { user_id: uid, config_id: "" }, token).catch(() => null);
             if (!current()) return false;
             if (radioRes?.data?.length && this._playNativeUserRadio(uid, radioRes.data, "")) {
-              CD.toast("Запущен Deezer Flow");
+              notify("Запущен Deezer Flow");
               return true;
             }
           }
@@ -200,7 +202,7 @@
           if (ids.length && CD.dz.play(ids, 0)) {
             this._nativeTracks = new Set(ids);
             this._nativePlayback = CD.dz.playbackSession;
-            CD.toast("Запущен Deezer Flow");
+            notify("Запущен Deezer Flow");
             return true;
           }
         } catch (err) {
@@ -210,6 +212,12 @@
 
       CD.toast("Не удалось запустить нативный Flow — откройте Главную или переключитесь на Flow+");
       return false;
+    },
+
+    _setOptimisticPlayState(state) {
+      this._optimisticState = { state, until: Date.now() + 500 };
+      const iconEl = this._pageEl?.querySelector?.("#cd-flow-play-icon");
+      if (iconEl && iconEl.dataset.state !== state) iconEl.dataset.state = state;
     },
 
     _onHeroPlayClick() {
@@ -222,11 +230,15 @@
       CD.modules.get("audio")?.attachAnalyser?.();
 
       if (mode === "flow") {
+        if (this._isNativeFlowCurrent(st)) {
+          this._setOptimisticPlayState(st?.playing ? "play" : "pause");
+        }
         this._startNativeFlow();
         return;
       }
 
       if (reco?._flowPlusActive && st?.song?.id) {
+        this._setOptimisticPlayState(st.playing ? "play" : "pause");
         CD.dz.togglePlay();
         return;
       }

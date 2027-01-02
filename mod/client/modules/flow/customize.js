@@ -72,6 +72,8 @@
     Object.assign(mod, {
       _modalEl: null,
       _onModalKey: null,
+      _applyTimer: null,
+      _pendingApply: null,
       _deezerGenresCache: null,
 
       getCustomNativeGenres() {
@@ -136,13 +138,20 @@
         return list;
       },
 
-      _closeCustomize() {
+      _closeCustomize(flush = true) {
+        if (this._applyTimer) {
+          clearTimeout(this._applyTimer);
+          this._applyTimer = null;
+        }
+        const pending = this._pendingApply;
+        this._pendingApply = null;
         if (this._onModalKey) {
           window.removeEventListener?.("keydown", this._onModalKey);
           this._onModalKey = null;
         }
         this._modalEl?.remove();
         this._modalEl = null;
+        if (flush && pending) pending();
       },
 
       _openCustomize() {
@@ -163,28 +172,24 @@
           ? { ...(this.getNativeFlowFilters?.() || {}) }
           : { ...(reco?.getFlowFilters?.() || {}) };
 
-        const paletteRowHtml = `
-          <div class="cd-flow-pal-inline">
-            <span class="cd-flow-pal-lbl">Цвет волны</span>
-            <div class="cd-flow-pal-seg" role="group" aria-label="Палитра визуализатора">
-              <button type="button" class="cd-flow-pal-opt ${palMode !== "cover" ? "active" : ""}" data-pal="deezer">Цвета Deezer</button>
-              <button type="button" class="cd-flow-pal-opt ${palMode === "cover" ? "active" : ""}" data-pal="cover">От обложки</button>
-            </div>
+        const visualsRowsHtml = `
+          <div class="cd-flow-sec-label ${isNative ? "first" : ""}">Цвет волны</div>
+          <div class="cd-flow-chip-row" role="group" aria-label="Палитра визуализатора">
+            <button type="button" class="cd-flow-chip cd-flow-pal-opt ${palMode !== "cover" ? "active" : ""}" data-pal="deezer">Цвета Deezer</button>
+            <button type="button" class="cd-flow-chip cd-flow-pal-opt ${palMode === "cover" ? "active" : ""}" data-pal="cover">От обложки</button>
           </div>
-          <div class="cd-flow-pal-inline">
-            <span class="cd-flow-pal-lbl">Визуализатор</span>
-            <div class="cd-flow-pal-seg" role="group" aria-label="Режим визуализатора">
-              <button type="button" class="cd-flow-pal-opt ${vizMode === "classic" ? "active" : ""}" data-viz="classic" title="Классическое облако">Классика</button>
-              <button type="button" class="cd-flow-pal-opt ${vizMode === "cloud" ? "active" : ""}" data-viz="cloud" title="Мягкое облако">Мягкое</button>
-              <button type="button" class="cd-flow-pal-opt ${vizMode === "live" ? "active" : ""}" data-viz="live" title="Живое облако">Живое</button>
-              <button type="button" class="cd-flow-pal-opt ${vizMode === "waves" ? "active" : ""}" data-viz="waves" title="Световые волны">Волны</button>
-            </div>
+          <div class="cd-flow-sec-label">Визуализатор</div>
+          <div class="cd-flow-chip-row" role="group" aria-label="Режим визуализатора">
+            <button type="button" class="cd-flow-chip cd-flow-pal-opt ${vizMode === "classic" ? "active" : ""}" data-viz="classic" title="Классическое облако">Классика</button>
+            <button type="button" class="cd-flow-chip cd-flow-pal-opt ${vizMode === "cloud" ? "active" : ""}" data-viz="cloud" title="Мягкое облако">Мягкое</button>
+            <button type="button" class="cd-flow-chip cd-flow-pal-opt ${vizMode === "live" ? "active" : ""}" data-viz="live" title="Живое облако">Живое</button>
+            <button type="button" class="cd-flow-chip cd-flow-pal-opt ${vizMode === "waves" ? "active" : ""}" data-viz="waves" title="Световые волны">Волны</button>
           </div>
         `;
 
-        const bodyHtml = isNative
+        const filtersPaneHtml = isNative
           ? `
-            <div class="cd-flow-sec-label">По настроению</div>
+            <div class="cd-flow-sec-label first">По настроению</div>
             <div class="cd-flow-mood-grid cd-flow-mood-grid-3" data-sec="mood">
               ${NATIVE_MOODS.map((m) => `
                 <button type="button" class="cd-flow-mood-btn" data-val="${m.id}">
@@ -193,7 +198,6 @@
                 </button>
               `).join("")}
             </div>
-            ${paletteRowHtml}
 
             <div class="cd-flow-sec-label">По жанру</div>
             <div class="cd-flow-chip-row" id="cd-flow-genre-row" data-sec="genre"></div>
@@ -203,24 +207,7 @@
             </div>
           `
           : `
-            <div class="cd-flow-quick" role="group" aria-label="Быстрые настройки Flow+">
-              <label for="cd-flow-discovery">
-                <span>Новые треки</span>
-                <output for="cd-flow-discovery"></output>
-                <input type="range" id="cd-flow-discovery" min="0" max="100" step="5" aria-label="Новые треки">
-              </label>
-              <label class="cd-flow-diversity" for="cd-flow-artist-limit">
-                <span>Разнообразие артистов</span>
-                <output for="cd-flow-artist-limit"></output>
-                <input type="range" id="cd-flow-artist-limit" min="0" max="2" step="1" aria-label="Разнообразие артистов">
-              </label>
-              <label>
-                <span>Бесконечный поток</span>
-                <input type="checkbox" role="switch" id="cd-flow-infinite">
-              </label>
-            </div>
-
-            <div class="cd-flow-sec-label">По занятию</div>
+            <div class="cd-flow-sec-label first">По занятию</div>
             <div class="cd-flow-chip-row" data-sec="activity">
               ${ACTIVITIES.map((a) => `<button type="button" class="cd-flow-chip" data-val="${a.id}">${a.label}</button>`).join("")}
             </div>
@@ -229,7 +216,7 @@
             <div class="cd-flow-char-grid" data-sec="character">
               ${CHARACTERS.map((c) => `
                 <button type="button" class="cd-flow-char-card" data-val="${c.id}">
-                  <svg viewBox="0 0 24 24" width="32" height="32">${c.svg}</svg>
+                  <svg viewBox="0 0 24 24" width="30" height="30">${c.svg}</svg>
                   <span>${c.label}</span>
                 </button>
               `).join("")}
@@ -244,12 +231,33 @@
                 </button>
               `).join("")}
             </div>
-            ${paletteRowHtml}
 
             <div class="cd-flow-sec-label">По языку</div>
             <div class="cd-flow-chip-row" data-sec="language">
               ${LANGUAGES.map((l) => `<button type="button" class="cd-flow-chip" data-val="${l.id}">${l.label}</button>`).join("")}
             </div>
+          `;
+
+        const paramsPaneHtml = isNative
+          ? visualsRowsHtml
+          : `
+            <div class="cd-flow-quick" role="group" aria-label="Быстрые настройки Flow+">
+              <label for="cd-flow-discovery">
+                <span class="cd-flow-quick-lbl">Новые треки</span>
+                <output for="cd-flow-discovery"></output>
+                <input type="range" id="cd-flow-discovery" min="0" max="100" step="5" aria-label="Новые треки">
+              </label>
+              <label class="cd-flow-diversity" for="cd-flow-artist-limit">
+                <span class="cd-flow-quick-lbl">Разнообразие артистов</span>
+                <output for="cd-flow-artist-limit"></output>
+                <input type="range" id="cd-flow-artist-limit" min="0" max="2" step="1" aria-label="Разнообразие артистов">
+              </label>
+              <label class="cd-flow-switch-row">
+                <span class="cd-flow-quick-lbl">Бесконечный поток</span>
+                <input type="checkbox" role="switch" id="cd-flow-infinite">
+              </label>
+            </div>
+            ${visualsRowsHtml}
           `;
 
         const backdrop = document.createElement("div");
@@ -276,19 +284,114 @@
             <div class="cd-flow-modal-head">
               <div class="cd-flow-modal-title">Настроить ${isNative ? "Flow" : "Flow+"}</div>
               <div class="cd-flow-modal-btns">
-                <button type="button" class="cd-flow-round-btn" id="cd-flow-reset-btn" title="${isNative ? "Сбросить фильтры" : "Сбросить фильтры и настройки Flow+"}">↻</button>
-                <button type="button" class="cd-flow-round-btn" id="cd-flow-close-btn" title="Закрыть">×</button>
+                <button type="button" class="cd-flow-round-btn cd-flow-reset-btn" id="cd-flow-reset-btn" title="${isNative ? "Сбросить фильтры" : "Сбросить фильтры и настройки Flow+"}">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                </button>
+                <button type="button" class="cd-flow-round-btn cd-flow-close-btn" id="cd-flow-close-btn" title="Закрыть">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
               </div>
             </div>
 
-            ${bodyHtml}
+            <div class="cd-flow-modal-tabs" id="cd-flow-modal-tabs" role="tablist">
+              <span class="cd-flow-modal-tab-pill" aria-hidden="true"></span>
+              <button type="button" class="cd-flow-modal-tab active" role="tab" aria-selected="true" data-tab="filters">Фильтры</button>
+              <button type="button" class="cd-flow-modal-tab" role="tab" aria-selected="false" data-tab="params">${isNative ? "Оформление" : "Параметры"}</button>
+            </div>
 
-            <div class="cd-flow-modal-foot">
-              <span class="cd-flow-muted" style="font-size:12px">Применится к потоку ${isNative ? "Flow" : "Flow+"}</span>
-              <button type="button" class="cd-flow-apply-btn" id="cd-flow-apply-btn">Запустить ${isNative ? "Flow" : "Flow+"}</button>
+            <div class="cd-flow-modal-body" id="cd-flow-modal-body">
+              <div class="cd-flow-tab-track" id="cd-flow-tab-track">
+                <div class="cd-flow-tab-pane active" data-pane="filters">${filtersPaneHtml}</div>
+                <div class="cd-flow-tab-pane" data-pane="params">${paramsPaneHtml}</div>
+              </div>
             </div>
           </div>
         `;
+
+        const tabsEl = backdrop.querySelector("#cd-flow-modal-tabs");
+        const tabTrack = backdrop.querySelector("#cd-flow-tab-track");
+        const modalBody = backdrop.querySelector("#cd-flow-modal-body");
+        const syncBodyHeight = (pane) => {
+          if (!modalBody || !pane || typeof pane.offsetHeight !== "number") return;
+          const h = pane.offsetHeight;
+          if (h > 0) modalBody.style.height = `${h}px`;
+          const maxH = Math.max(120, (window.innerHeight || 720) * 0.9 - 120);
+          modalBody.style.overflowY = h > maxH ? "auto" : "hidden";
+        };
+        backdrop.querySelectorAll(".cd-flow-modal-tab").forEach((tabBtn) => {
+          tabBtn.addEventListener("click", () => {
+            const target = tabBtn.dataset.tab;
+            const isSecond = target === "params";
+            if (tabsEl?.classList?.contains("is-second") === isSecond) return;
+
+            const panes = [...backdrop.querySelectorAll(".cd-flow-tab-pane")];
+            const nextPane = panes.find((p) => p.dataset.pane === target);
+            if (modalBody && nextPane && typeof modalBody.offsetHeight === "number") {
+              modalBody.scrollTop = 0;
+              const fromH = modalBody.offsetHeight;
+              const toH = nextPane.offsetHeight;
+              if (fromH > 0 && toH > 0 && fromH !== toH) {
+                modalBody.style.height = `${fromH}px`;
+                void modalBody.offsetHeight;
+                modalBody.style.height = `${toH}px`;
+              }
+              const maxH = Math.max(120, (window.innerHeight || 720) * 0.9 - 120);
+              modalBody.style.overflowY = toH > maxH ? "auto" : "hidden";
+            }
+
+            tabsEl?.classList?.toggle("is-second", isSecond);
+            tabTrack?.classList?.toggle("is-second", isSecond);
+            backdrop.querySelectorAll(".cd-flow-modal-tab").forEach((b) => {
+              const on = b.dataset.tab === target;
+              b.classList.toggle("active", on);
+              b.setAttribute("aria-selected", String(on));
+            });
+            panes.forEach((p) => {
+              p.classList.toggle("active", p.dataset.pane === target);
+            });
+          });
+        });
+
+        // Prevent wheel scroll from leaking to the background page/menu
+        backdrop.addEventListener("wheel", (e) => {
+          if (!modalBody || !modalBody.contains?.(e.target)) {
+            e.preventDefault();
+            return;
+          }
+          const activePane = backdrop.querySelector(".cd-flow-tab-pane.active");
+          const paneH = activePane?.offsetHeight || 0;
+          const canScroll = paneH > modalBody.clientHeight + 1;
+          if (!canScroll) {
+            e.preventDefault();
+            return;
+          }
+          const atTop = modalBody.scrollTop <= 0 && e.deltaY < 0;
+          const atBottom = modalBody.scrollTop + modalBody.clientHeight >= paneH - 1 && e.deltaY > 0;
+          if (atTop || atBottom) e.preventDefault();
+        }, { passive: false });
+
+        const applyStreamChanges = () => {
+          this._pendingApply = null;
+          if (this._applyTimer) {
+            clearTimeout(this._applyTimer);
+            this._applyTimer = null;
+          }
+          CD.modules.get("audio")?.attachAnalyser?.();
+          if (isNative) {
+            this._startNativeFlow({ ...draft }, { silent: true });
+          } else if (reco?.active) {
+            reco.generateMix?.(reco._lastKind || "foryou", { filters: { ...draft }, silent: true });
+          }
+        };
+
+        const scheduleAutoApply = () => {
+          if (this._applyTimer) clearTimeout(this._applyTimer);
+          this._pendingApply = applyStreamChanges;
+          this._applyTimer = setTimeout(() => {
+            this._applyTimer = null;
+            if (this._pendingApply) this._pendingApply();
+          }, 500);
+        };
 
         const syncSelections = () => {
           backdrop.querySelectorAll("[data-sec]").forEach((group) => {
@@ -316,6 +419,7 @@
               }
               saveDraft();
               syncSelections();
+              scheduleAutoApply();
             });
           });
         };
@@ -344,6 +448,7 @@
               }
               renderNativeGenreRow();
               renderGenreSearchResults();
+              syncBodyHeight(backdrop.querySelector('.cd-flow-tab-pane[data-pane="filters"]'));
             });
           });
 
@@ -352,6 +457,7 @@
             if (!picker) return;
             const opening = picker.style.display === "none";
             picker.style.display = opening ? "flex" : "none";
+            syncBodyHeight(backdrop.querySelector('.cd-flow-tab-pane[data-pane="filters"]'));
             if (opening) {
               const input = backdrop.querySelector("#cd-flow-genre-search");
               const resBox = backdrop.querySelector("#cd-flow-genre-results");
@@ -360,6 +466,7 @@
               }
               await this._fetchAllDeezerGenres();
               renderGenreSearchResults();
+              syncBodyHeight(backdrop.querySelector('.cd-flow-tab-pane[data-pane="filters"]'));
               input?.focus?.();
             }
           });
@@ -393,6 +500,8 @@
               if (picker) picker.style.display = "none";
               if (input) input.value = "";
               renderNativeGenreRow();
+              syncBodyHeight(backdrop.querySelector('.cd-flow-tab-pane[data-pane="filters"]'));
+              scheduleAutoApply();
             });
           });
         };
@@ -417,7 +526,10 @@
             };
             showValue();
             input.addEventListener("input", showValue);
-            input.addEventListener("change", () => CD.setSetting(key, Number(input.value)));
+            input.addEventListener("change", () => {
+              CD.setSetting(key, Number(input.value));
+              scheduleAutoApply();
+            });
             return () => {
               input.value = fallback;
               showValue();
@@ -438,7 +550,10 @@
           };
           showDiversity(CD.getSetting("reco:artistLimit", 3));
           diversity.addEventListener("input", () => showDiversity(limits[diversity.value]));
-          diversity.addEventListener("change", () => CD.setSetting("reco:artistLimit", limits[diversity.value]));
+          diversity.addEventListener("change", () => {
+            CD.setSetting("reco:artistLimit", limits[diversity.value]);
+            scheduleAutoApply();
+          });
           const infinite = backdrop.querySelector("#cd-flow-infinite");
           infinite.checked = CD.getSetting("reco:infiniteWave", true) !== false;
           infinite.addEventListener("change", () => CD.setSetting("reco:infiniteWave", infinite.checked));
@@ -472,7 +587,13 @@
           });
         });
 
-        backdrop.querySelector("#cd-flow-reset-btn").addEventListener("click", () => {
+        const resetBtn = backdrop.querySelector("#cd-flow-reset-btn");
+        resetBtn.addEventListener("click", () => {
+          if (resetBtn.classList) {
+            resetBtn.classList.remove("cd-spinning");
+            void resetBtn.offsetWidth;
+            resetBtn.classList.add("cd-spinning");
+          }
           if (isNative) {
             draft.mood = draft.genre = null;
           } else {
@@ -481,22 +602,12 @@
           }
           saveDraft();
           syncSelections();
+          scheduleAutoApply();
         });
 
         backdrop.querySelector("#cd-flow-close-btn").addEventListener("click", () => this._closeCustomize());
         backdrop.addEventListener("click", (e) => {
           if (e.target === backdrop) this._closeCustomize();
-        });
-
-        backdrop.querySelector("#cd-flow-apply-btn").addEventListener("click", () => {
-          saveDraft();
-          this._closeCustomize();
-          CD.modules.get("audio")?.attachAnalyser?.();
-          if (isNative) {
-            this._startNativeFlow(draft);
-          } else {
-            reco?.generateMix?.("foryou", { filters: draft });
-          }
         });
 
         this._onModalKey = (e) => {
@@ -506,6 +617,7 @@
 
         syncSelections();
         document.body.appendChild(backdrop);
+        syncBodyHeight(backdrop.querySelector('.cd-flow-tab-pane[data-pane="filters"]'));
         this._modalEl = backdrop;
       }
     });

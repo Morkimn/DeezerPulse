@@ -333,6 +333,8 @@ test("all built-in modules start and stop twice without leftover subscriptions",
     assert.equal(cd.tabs.size, 0);
     assert.equal(listeners.size, 0);
     assert.ok([...cd.listeners.values()].every(set => !set.size));
+    const health = cd.getModuleHealth();
+    assert.ok(Object.values(health).every(h => !h.active && h.scopeSize === 0 && h.errors === 0));
   }
 });
 
@@ -462,6 +464,80 @@ test("Alt+Shift+M triggers only the mix, Alt+M opens settings", () => {
     for (const fn of handlers) fn({ altKey: true, shiftKey, code: "KeyM", preventDefault() {} });
   }
   assert.deepEqual(actions, ["mix", "settings"]);
+});
+
+test("Disposable scope isolates callback errors and cleans up all resources on stop", () => {
+  const { cd } = runtime();
+  const styles = new Map();
+  const removed = [];
+  cd.addStyle = (id, css) => styles.set(id, css);
+  cd.removeStyle = (id) => { styles.delete(id); removed.push(id); };
+  cd.log = () => {};
+
+  const target = new EventTarget();
+  let ticks = 0;
+  cd.register({
+    id: "scoped-demo",
+    title: "Demo",
+    setup(_CD, scope) {
+      scope.style("scoped-demo", ".x { color: red; }");
+      scope.on("demo:boom", () => { throw new Error("kaboom"); });
+      scope.on("demo:tick", () => { ticks++; });
+      scope.listen(target, "ping", () => { ticks++; });
+    }
+  });
+  const mod = cd.modules.get("scoped-demo");
+  cd._startModule(mod);
+  assert.equal(mod.active, true);
+  assert.equal(styles.has("scoped-demo"), true);
+  assert.equal(mod._scope.size, 4);
+
+  cd.emit("demo:boom");
+  cd.emit("demo:tick");
+  target.dispatchEvent(new Event("ping"));
+  assert.equal(ticks, 2);
+  assert.equal(cd.getModuleHealth()["scoped-demo"].errors, 1);
+
+  cd._stopModule(mod);
+  assert.equal(mod.active, false);
+  assert.equal(styles.has("scoped-demo"), false);
+  assert.deepEqual(removed, ["scoped-demo"]);
+  assert.equal(cd.getModuleHealth()["scoped-demo"].scopeSize, 0);
+
+  cd.emit("demo:tick");
+  target.dispatchEvent(new Event("ping"));
+  assert.equal(ticks, 2);
+});
+
+test("event-driven audio binding coalesces native events and adapter reports health", async () => {
+  const { cd, st, ctx } = runtime();
+  assert.equal(cd.adapter, cd.dz);
+  const audio = Object.assign(new EventTarget(), { tagName: "AUDIO" });
+  ctx.document.querySelector = (sel) => sel === "audio" ? audio : null;
+  ctx.document.querySelectorAll = (sel) => sel === "audio" ? [audio] : [];
+  cd.dz.raw = () => ({ control: { play() {}, pause() {} } });
+
+  const h = cd.dz.health();
+  assert.equal(h.ok, true);
+  assert.equal(h.player, true);
+  assert.equal(h.control, true);
+  assert.equal(h.audio, true);
+
+  cd.dz.state = () => ({ ...st });
+  let samples = 0;
+  cd.on("player:playing", () => { samples++; });
+  cd._samplePlayer();
+  assert.equal(samples, 1);
+
+  // Bind twice — WeakSet must prevent duplicate listeners
+  cd._bindAudioEvents(ctx.document);
+  cd._bindAudioEvents(ctx.document);
+
+  st.playing = false;
+  audio.dispatchEvent(new Event("pause"));
+  audio.dispatchEvent(new Event("volumechange"));
+  await Promise.resolve();
+  assert.equal(samples, 2);
 });
 
 test("a notified update can be installed after enabling automatic updates and reaching idle threshold", async () => {

@@ -380,8 +380,140 @@
       this.renderPanel();
     },
 
+    _closeDdMenu() {
+      if (!this._openDdMenu) return;
+      const { menu, owner, onDocClick, onKey, onScroll } = this._openDdMenu;
+      this._openDdMenu = null;
+      menu.remove();
+      owner.classList.remove("open");
+      document.removeEventListener("mousedown", onDocClick, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+    },
+
+    enhanceSelect(sel, opts = null) {
+      if (!sel || sel.nodeType !== 1 || sel.dataset?.cdDdEnhanced === "1" || !sel.parentNode) return null;
+      sel.dataset.cdDdEnhanced = "1";
+      const wrap = document.createElement("div");
+      wrap.className = "cd-dd" + (opts?.flex ? " cd-dd-flex" : "");
+      if (opts?.compact) wrap.dataset.compact = "1";
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "cd-dd-trigger";
+      trigger.disabled = Boolean(sel.disabled);
+      if (opts?.compact) {
+        trigger.style.height = "32px";
+        trigger.style.fontSize = "12.5px";
+        trigger.style.border = "none";
+      }
+      trigger.innerHTML = `<span class="cd-dd-label"></span><svg class="cd-dd-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+      const lblEl = trigger.querySelector(".cd-dd-label");
+
+      const syncLabel = () => {
+        const opt = sel.options?.[sel.selectedIndex] || [...(sel.options || [])].find((o) => o.value === sel.value);
+        lblEl.textContent = opt ? opt.textContent : "";
+        trigger.disabled = Boolean(sel.disabled);
+      };
+
+      sel.parentNode.insertBefore(wrap, sel);
+      sel.classList.add("cd-dd-native");
+      wrap.appendChild(sel);
+      wrap.appendChild(trigger);
+      syncLabel();
+      sel.addEventListener("change", syncLabel);
+      sel.addEventListener("cd:sync", syncLabel);
+
+      trigger.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const wasOpen = wrap.classList.contains("open");
+        this._closeDdMenu();
+        if (wasOpen || sel.disabled) return;
+
+        const menu = document.createElement("div");
+        const isLight = document.body?.classList?.contains("cd-light-theme") || document.getElementById("cd-panel-backdrop")?.classList?.contains("cd-light");
+        menu.className = "cd-dd-menu" + (isLight ? " cd-light" : "");
+        menu.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        menu.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        const optsList = [...(sel.options || [])];
+        for (const o of optsList) {
+          const item = document.createElement("button");
+          item.type = "button";
+          const active = o.value === sel.value;
+          item.className = "cd-dd-opt" + (active ? " active" : "");
+          item.innerHTML = `<span>${this.esc(o.textContent || "")}</span>${active ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ""}`;
+          item.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (sel.value !== o.value) {
+              sel.value = o.value;
+              sel.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+            syncLabel();
+            this._closeDdMenu();
+          });
+          menu.appendChild(item);
+        }
+
+        document.body.appendChild(menu);
+        const r = trigger.getBoundingClientRect();
+        const mh = Math.min(240, menu.scrollHeight || 160);
+        const spaceBelow = window.innerHeight - r.bottom - 12;
+        const top = spaceBelow >= mh || spaceBelow >= r.top ? r.bottom + 6 : Math.max(8, r.top - mh - 6);
+        const width = Math.max(r.width, 180);
+        const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+        menu.style.top = `${top}px`;
+        menu.style.left = `${left}px`;
+        menu.style.minWidth = `${width}px`;
+        wrap.classList.add("open");
+
+        const onDocClick = (ev) => {
+          if (!menu.contains(ev.target) && !wrap.contains(ev.target)) this._closeDdMenu();
+        };
+        const onKey = (ev) => {
+          if (ev.key === "Escape") {
+            ev.stopPropagation();
+            this._closeDdMenu();
+          }
+        };
+        const onScroll = (ev) => {
+          if (!menu.contains(ev.target)) this._closeDdMenu();
+        };
+        document.addEventListener("mousedown", onDocClick, true);
+        window.addEventListener("keydown", onKey, true);
+        window.addEventListener("scroll", onScroll, true);
+        this._openDdMenu = { menu, owner: wrap, onDocClick, onKey, onScroll };
+      });
+      return wrap;
+    },
+
+    _enhancePanelControls(root) {
+      if (!root?.querySelectorAll) return;
+      for (const rng of root.querySelectorAll('input[type="range"].cd-range')) {
+        const sync = () => {
+          const min = Number(rng.min || 0);
+          const max = Number(rng.max || 100);
+          const val = Number(rng.value || 0);
+          const p = max > min ? Math.max(0, Math.min(1, (val - min) / (max - min))) : 0;
+          rng.style?.setProperty?.("--progress", String(p));
+        };
+        sync();
+        if (rng.dataset?.cdRangeBound !== "1") {
+          rng.dataset.cdRangeBound = "1";
+          rng.addEventListener("input", sync);
+          rng.addEventListener("change", sync);
+        }
+      }
+      for (const sel of root.querySelectorAll("select")) {
+        this.enhanceSelect(sel);
+      }
+    },
+
     closePanel() {
       this._panelOpen = false;
+      this._closeDdMenu();
+      this._panelObs?.disconnect?.();
+      this._panelObs = null;
       document.getElementById("cd-panel-backdrop")?.classList.remove("open");
     },
 
@@ -430,11 +562,25 @@
 
     renderPanel() {
       if (!this._panelOpen) return;
+      this._closeDdMenu();
       this.syncTheme();
       const sidebarEl = document.getElementById("cd-panel-sidebar");
       const titleEl = document.getElementById("cd-panel-section-title");
       const bodyEl = document.getElementById("cd-panel-body");
       if (!sidebarEl || !titleEl || !bodyEl) return;
+
+      if (!this._panelObs && typeof MutationObserver === "function") {
+        let scheduled = false;
+        this._panelObs = new MutationObserver(() => {
+          if (scheduled || !this._panelOpen) return;
+          scheduled = true;
+          Promise.resolve().then(() => {
+            scheduled = false;
+            if (this._panelOpen) this._enhancePanelControls(bodyEl);
+          });
+        });
+        this._panelObs.observe(bodyEl, { childList: true, subtree: true });
+      }
 
       if (!this.tabs.has(this._activeTab) || this.tabs.get(this._activeTab)?.hidden?.()) this._activeTab = "modules";
       const groups = new Map();
@@ -480,6 +626,7 @@
       if (this._searchQuery) {
         titleEl.textContent = "Результаты поиска";
         this._renderSearchResults(bodyEl, this._searchQuery);
+        this._enhancePanelControls(bodyEl);
         return;
       }
 
@@ -491,6 +638,8 @@
         bodyEl.parentElement.scrollTop = 0;
         Promise.resolve().then(() => {
           if (mount.isConnected) return active.render(mount);
+        }).then(() => {
+          if (mount.isConnected) this._enhancePanelControls(mount);
         }).catch(error => {
           this.log("Ошибка вкладки", this._activeTab, error);
           mount.textContent = "Не удалось загрузить вкладку. Откройте её ещё раз.";

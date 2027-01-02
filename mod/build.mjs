@@ -61,9 +61,60 @@ async function loadFolderPlugins() {
   return loaded;
 }
 
+function validateAndCompactCss(name, css) {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (quote) {
+      if (ch === "\\" ) { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth < 0) throw new Error(`CSS syntax error in ${name}: unexpected '}'`);
+    }
+  }
+  if (depth !== 0) throw new Error(`CSS syntax error in ${name}: unclosed '{' (depth ${depth})`);
+  return stripped
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function collectStyles() {
+  const styles = {};
+  const tokensPath = join(CLIENT_DIR, "styles", "tokens.css");
+  try {
+    styles.tokens = validateAndCompactCss("styles/tokens.css", await readFile(tokensPath, "utf8"));
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  for (const rel of MODULE_ORDER) {
+    const abs = join(CLIENT_DIR, rel);
+    const subDir = abs.replace(/\.js$/, "");
+    const cssFiles = (await readdir(subDir).catch(() => [])).filter((f) => f.endsWith(".css")).sort();
+    if (!cssFiles.length) continue;
+    const key = rel === "core.js" ? "core" : rel.replace(/^modules\//, "").replace(/\.js$/, "");
+    const chunks = [];
+    for (const f of cssFiles) {
+      const raw = await readFile(join(subDir, f), "utf8");
+      chunks.push(validateAndCompactCss(`${rel.replace(/\.js$/, "")}/${f}`, raw));
+    }
+    styles[key] = chunks.join("\n");
+  }
+  return styles;
+}
+
 export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false } = {}) {
   const pkgVersion = JSON.parse(await readFile(join(MOD_ROOT, "..", "package.json"), "utf8")).version;
   const rev = await revision();
+  const stylesMap = await collectStyles();
   const parts = [];
   parts.push(
 `// ==UserScript==
@@ -80,6 +131,7 @@ export async function buildBundle({ outPath = BUNDLE_PATH, validateOnly = false 
   window.__CLEAN_DEEZER_LOADED__ = true;
   window.__CLEAN_DEEZER_VERSION__ = ${JSON.stringify(pkgVersion)};
   window.__CLEAN_DEEZER_REVISION__ = ${JSON.stringify(rev)};
+  window.__CD_STYLES__ = ${JSON.stringify(stylesMap)};
 `
   );
 

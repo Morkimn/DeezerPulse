@@ -104,12 +104,15 @@ test("Bundle builder produces syntactically valid JS and registers all modules",
     const modules = cd.modules;
     assert.equal(modules.get("discord-rpc")._port, 48000);
     const expected = {
-      core: ["_injectCoreStyles", "renderPanel", "registerTab"],
+      core: ["_injectCoreStyles", "renderPanel", "registerTab", "createScope", "getModuleHealth"],
       flow: ["_startVisualizer", "_openCustomize", "_startNativeFlow", "_renderHistory", "_renderArtistsSection", "_injectStyles"],
       visuals: ["_markFlowFirst", "_startHomeDrag", "_syncCoverAnim"],
       lyrics: ["_animateSyllables", "_toggleFloatWin", "_injectLyricsStyles"],
       reco: ["generateMix", "syncCloudHistory", "getHistorySummary", "saveMixToPlaylist", "openExportedPlaylist"]
     };
+    assert.ok(window.__CD_STYLES__?.tokens?.includes("--cd-accent"));
+    assert.ok(window.__CD_STYLES__?.core?.includes("#cd-panel"));
+    assert.ok(window.__CD_STYLES__?.flow?.includes(".cd-flow-modal"));
     for (const [id, methods] of Object.entries(expected)) {
       const owner = id === "core" ? cd : modules.get(id);
       for (const method of methods) assert.equal(typeof owner?.[method], "function", id + "." + method);

@@ -569,7 +569,7 @@ test("Flow uses the player snapshot and replaces a failed WebGL canvas only once
   for (let i = 1; i <= 144; i++) frame(i * 1000 / 144);
   assert.equal(compiles, 2);
   assert.equal(deleted, 2);
-  assert.equal(draws, 36);
+  assert.equal(draws, 48);
   assert.equal(reads, 0);
   flow._stopVisualizer();
 });

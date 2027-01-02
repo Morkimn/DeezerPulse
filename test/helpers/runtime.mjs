@@ -4,7 +4,11 @@ import { readdirSync, readFileSync } from "node:fs";
 
 export function runtime(...names) {
   const document = { querySelectorAll: () => [], getElementById: () => null };
-  const ctx = vm.createContext({ window: {}, document, console, clearTimeout, setTimeout, clearInterval, URL });
+  const styles = {};
+  try {
+    styles.tokens = readFileSync(new URL("../../mod/client/styles/tokens.css", import.meta.url), "utf8");
+  } catch {}
+  const ctx = vm.createContext({ window: { __CD_STYLES__: styles }, document, console, clearTimeout, setTimeout, clearInterval, URL });
   for (const file of ["core", ...names.map(name => "modules/" + name)]) {
     vm.runInContext(readFileSync(new URL("../../mod/client/" + file + ".js", import.meta.url), "utf8"), ctx);
     const subDir = new URL("../../mod/client/" + file + "/", import.meta.url);
@@ -13,6 +17,11 @@ export function runtime(...names) {
     catch (error) {
       if (error.code === "ENOENT") continue;
       throw error;
+    }
+    const cssFiles = files.filter(f => f.endsWith(".css")).sort();
+    if (cssFiles.length) {
+      const key = file === "core" ? "core" : file.replace(/^modules\//, "");
+      styles[key] = cssFiles.map(f => readFileSync(new URL(f, subDir), "utf8")).join("\n");
     }
     for (const sub of files.filter(f => f.endsWith(".js")).sort()) {
       const url = new URL(sub, subDir);

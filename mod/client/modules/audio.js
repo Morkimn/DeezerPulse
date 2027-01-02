@@ -208,11 +208,12 @@
           user-select: none;
         }
 
-        /* Native Audio Quality Popover Extension (PulseSync-style scrollable, sleek hairline EQ) */
+        /* Native Audio Quality Popover Extension */
         .cd-audio-pop-host {
-          max-height: 64vh !important;
+          max-height: 68vh !important;
           overflow-y: auto !important;
           overflow-x: hidden !important;
+          overscroll-behavior: contain;
           scrollbar-width: none;
         }
         .cd-audio-pop-host::-webkit-scrollbar { display: none; }
@@ -220,7 +221,7 @@
           width: 100%;
           box-sizing: border-box;
           padding: 12px 16px 14px;
-          border-top: 1px solid rgba(128, 128, 128, 0.18);
+          border-top: 1px solid rgba(128, 128, 128, 0.14);
           display: flex;
           flex-direction: column;
           gap: 10px;
@@ -233,50 +234,77 @@
           justify-content: space-between;
           gap: 10px;
           font-size: 13px;
-          font-weight: 500;
+          font-weight: 600;
+        }
+        .cd-audio-pop-ext .cd-switch {
+          width: 40px;
+          height: 24px;
+        }
+        .cd-audio-pop-ext .cd-slider::before {
+          width: 18px;
+          height: 18px;
+          left: 3px;
+          top: 3px;
+        }
+        .cd-audio-pop-ext .cd-switch input:checked + .cd-slider {
+          background: #b218c5;
+        }
+        .cd-audio-pop-ext .cd-switch input:checked + .cd-slider::before {
+          transform: translateX(16px);
         }
         .cd-audio-pop-ctrl {
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 7px;
           width: 100%;
         }
         .cd-audio-pop-grid {
           display: grid;
           grid-template-columns: 1fr 1fr;
-          gap: 6px;
+          gap: 7px;
           width: 100%;
         }
         .cd-audio-pop-select {
           flex: 1;
           min-width: 0;
-          height: 28px;
-          border-radius: 8px;
-          border: 1px solid rgba(128, 128, 128, 0.28);
-          background: rgba(128, 128, 128, 0.1);
+          height: 32px;
+          border-radius: 999px;
+          border: none;
+          background: rgba(128, 128, 128, 0.13);
           color: inherit;
-          padding: 0 8px;
+          padding: 0 12px;
           font-family: inherit;
-          font-size: 12px;
+          font-size: 12.5px;
+          font-weight: 600;
           outline: none;
+          cursor: pointer;
+          transition: background-color 150ms ease, box-shadow 150ms ease;
         }
+        .cd-audio-pop-select:hover { background: rgba(128, 128, 128, 0.2); }
+        .cd-audio-pop-select:focus { box-shadow: 0 0 0 2px rgba(162, 56, 255, 0.35); }
         .cd-audio-pop-btn {
-          height: 28px;
-          padding: 0 8px;
-          border-radius: 8px;
-          border: 1px solid rgba(128, 128, 128, 0.24);
-          background: rgba(128, 128, 128, 0.1);
+          height: 32px;
+          padding: 0 12px;
+          border-radius: 999px;
+          border: none;
+          background: rgba(128, 128, 128, 0.13);
           color: inherit;
           font-family: inherit;
-          font-size: 12px;
-          font-weight: 500;
+          font-size: 12.5px;
+          font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
-          transition: background-color 140ms ease, border-color 140ms ease;
+          transition: background-color 160ms ease, color 160ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
         }
-        .cd-audio-pop-btn:hover { background: rgba(162, 56, 255, 0.16); border-color: rgba(162, 56, 255, 0.45); }
+        .cd-audio-pop-btn:hover {
+          background: #a238ff;
+          color: #ffffff;
+          transform: translateY(-1px);
+          box-shadow: 0 3px 10px rgba(162, 56, 255, 0.32);
+        }
+        .cd-audio-pop-btn:active { transform: scale(0.95); }
         .cd-pop-eq-mini {
           display: flex;
           flex-direction: column;
@@ -288,15 +316,15 @@
           grid-template-columns: repeat(10, minmax(0, 1fr));
           gap: 0;
           align-items: center;
-          padding: 8px 4px 4px;
-          background: rgba(128, 128, 128, 0.07);
-          border-radius: 10px;
+          padding: 10px 6px 6px;
+          background: rgba(128, 128, 128, 0.1);
+          border-radius: 16px;
         }
         .cd-pop-eq-col {
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 4px;
+          gap: 5px;
           min-width: 0;
         }
         .cd-pop-eq-vrange {
@@ -304,31 +332,37 @@
           appearance: none;
           writing-mode: vertical-lr;
           direction: rtl;
-          width: 14px;
-          height: 66px;
+          width: 16px;
+          height: 68px;
           margin: 0;
           background: transparent;
           cursor: pointer;
         }
         .cd-pop-eq-vrange::-webkit-slider-runnable-track {
-          width: 2px;
-          border-radius: 2px;
-          background: rgba(128, 128, 128, 0.35);
+          width: 3px;
+          border-radius: 999px;
+          background: rgba(128, 128, 128, 0.32);
         }
         .cd-pop-eq-vrange::-webkit-slider-thumb {
           -webkit-appearance: none;
           appearance: none;
-          width: 11px;
-          height: 11px;
+          width: 12px;
+          height: 12px;
           border-radius: 50%;
           background: #ffffff;
           border: 2px solid #a238ff;
           margin-left: -4.5px;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+          transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
+        }
+        .cd-pop-eq-vrange:hover::-webkit-slider-thumb {
+          transform: scale(1.18);
+          box-shadow: 0 2px 8px rgba(162, 56, 255, 0.4);
         }
         .cd-pop-eq-hz {
-          font-size: 9px;
-          opacity: 0.65;
+          font-size: 9.5px;
+          font-weight: 600;
+          opacity: 0.6;
           font-variant-numeric: tabular-nums;
           user-select: none;
         }

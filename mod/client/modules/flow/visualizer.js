@@ -297,9 +297,11 @@
             // A canvas with a WebGL context cannot also provide a 2D context.
             const fresh = canvas.cloneNode(false);
             this._vizObserver?.unobserve(canvas);
+            this._vizResizeObs?.unobserve(canvas);
             canvas.replaceWith(fresh);
             this._vizCanvas = fresh;
             this._vizObserver?.observe(fresh);
+            this._vizResizeObs?.observe(fresh);
           }
         }
       },
@@ -358,6 +360,9 @@
         this._vizRaf = 0;
         this._vizObserver?.disconnect?.();
         this._vizObserver = null;
+        this._vizResizeObs?.disconnect?.();
+        this._vizResizeObs = null;
+        this._vizSize = null;
         if (this._vizBuffer) this._vizGl?.deleteBuffer(this._vizBuffer);
         if (this._vizProg) this._vizGl?.deleteProgram(this._vizProg);
         this._vizBuffer = this._vizUniforms = null;
@@ -384,6 +389,14 @@
           this._vizObserver.observe(canvas);
         }
 
+        if (typeof ResizeObserver === "function" && !this._vizResizeObs) {
+          this._vizResizeObs = new ResizeObserver((entries) => {
+            const r = entries[0]?.contentRect;
+            if (r && r.width > 0 && r.height > 0) this._vizSize = { width: r.width, height: r.height };
+          });
+          this._vizResizeObs.observe(canvas);
+        }
+
         if (this._vizRaf) return;
         this._vizLastFrame = typeof performance !== "undefined" ? performance.now() : Date.now();
 
@@ -401,13 +414,13 @@
           const state = CD._lastState;
           const playing = Boolean(state?.playing);
           const eco = CD.getSetting("system:eco", true) !== false;
-          const targetFps = playing ? (eco ? 36 : 48) : 12;
+          const targetFps = playing ? 60 : 30;
           const minStep = 1000 / targetFps;
           const dtMs = now - this._vizLastFrame;
 
-          if (dtMs >= minStep - 1) {
+          if (dtMs >= minStep - 2.5) {
             this._vizLastFrame = now;
-            const dt = Math.min(0.1, Math.max(0.001, dtMs / 1000));
+            const dt = Math.min(0.05, Math.max(0.001, dtMs / 1000));
             const clamp01 = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 
             // Sample real audio levels or gentle organic idle pulse
@@ -445,9 +458,12 @@
               this._vizC3[i] += (tc3[i] - this._vizC3[i]) * cLerp;
             }
 
-            const rect = canvas.getBoundingClientRect?.() || { width: 800, height: 420 };
-            const width = rect.width || 800, height = rect.height || 420;
-            const scale = eco ? Math.min(0.6, 768 / width, 320 / height)
+            if (!this._vizSize) {
+              const rect = canvas.getBoundingClientRect?.() || { width: 800, height: 420 };
+              this._vizSize = { width: rect.width || 800, height: rect.height || 420 };
+            }
+            const { width, height } = this._vizSize;
+            const scale = eco ? Math.min(0.65, 840 / width, 360 / height)
                               : Math.min(0.85, 1152 / width, 480 / height);
             const targetW = Math.max(1, Math.round(width * scale));
             const targetH = Math.max(1, Math.round(height * scale));
