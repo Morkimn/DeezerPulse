@@ -261,10 +261,12 @@
     },
 
     _bindAudioEvents(root = document) {
-      if (!root?.querySelectorAll) return;
+      if (!root) return;
       this._boundAudios ??= new WeakSet();
       const onAudio = () => this._scheduleSample();
-      const audios = root.tagName === "AUDIO" ? [root] : [...root.querySelectorAll("audio")];
+      const audios = root.tagName === "AUDIO"
+        ? [root]
+        : (typeof root.querySelectorAll === "function" ? [...root.querySelectorAll("audio")] : []);
       for (const el of audios) {
         if (!el || this._boundAudios.has(el) || typeof el.addEventListener !== "function") continue;
         this._boundAudios.add(el);

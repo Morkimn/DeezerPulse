@@ -501,21 +501,21 @@
   box-shadow: 0 3px 12px rgba(162, 56, 255, 0.28);
   transition: background-color 160ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
 }
-.cd-btn:hover { background: var(--cd-btn-hover); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(162, 56, 255, 0.36); }
+.cd-btn:hover { background: var(--cd-btn-hover); filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(162, 56, 255, 0.36); }
 .cd-btn:active { transform: scale(0.95); }
-.cd-btn:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; }
+.cd-btn:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; filter: none; }
 .cd-btn.secondary {
   background: var(--cd-surface-2);
   color: var(--cd-text);
   box-shadow: none;
 }
-.cd-btn.secondary:hover { background: var(--cd-surface-hover); box-shadow: none; }
+.cd-btn.secondary:hover { background: var(--cd-surface-hover); filter: none; box-shadow: none; }
 .cd-btn.danger {
   background: rgba(229, 72, 77, 0.14);
   color: #e5484d;
   box-shadow: none;
 }
-.cd-btn.danger:hover { background: rgba(229, 72, 77, 0.22); box-shadow: none; }
+.cd-btn.danger:hover { background: rgba(229, 72, 77, 0.22); filter: none; box-shadow: none; }
 
 .cd-status {
   display: inline-flex;

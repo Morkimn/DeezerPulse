@@ -389,6 +389,7 @@
       document.removeEventListener("mousedown", onDocClick, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
     },
 
     enhanceSelect(sel, opts = null) {
@@ -482,6 +483,7 @@
         document.addEventListener("mousedown", onDocClick, true);
         window.addEventListener("keydown", onKey, true);
         window.addEventListener("scroll", onScroll, true);
+        window.addEventListener("resize", onScroll);
         this._openDdMenu = { menu, owner: wrap, onDocClick, onKey, onScroll };
       });
       return wrap;
